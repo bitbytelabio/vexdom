@@ -263,9 +263,9 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "capnp"
-version = "0.28.2"
+version = "0.28.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98d71e4c5b1c0a00179bb0b4bdf78a087fc3686414a49776069da5050d636ba2"
+checksum = "7d9952f6bc2f7bd6b3d8b09240ec4cb3bd4702e170768d94b621e0ab89c78499"
 dependencies = [
  "embedded-io",
 ]
@@ -294,9 +294,9 @@ dependencies = [
 
 [[package]]
 name = "capnpc"
-version = "0.28.2"
+version = "0.28.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f23d9fcba9b6e28edceac99251e7a57d5f400b8b1080baf486b0c45e6d3e2b0"
+checksum = "b0793ed0d261b5dfe4e7cf0a36a32f6123858bcf09dc57c22b8cc001253d2745"
 dependencies = [
  "capnp",
 ]
@@ -1388,9 +1388,9 @@ dependencies = [
 
 [[package]]
 name = "psl"
-version = "2.1.264"
+version = "2.1.270"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8782e35cade255f17d5ad527b899ea5b4e6bef29dcdc3502965a7d8d2f3fc3f5"
+checksum = "7433e777e7ffa2872492c7dcbab0d002c3221da7b561087e22771bafc57a4e03"
 dependencies = [
  "psl-types",
 ]
