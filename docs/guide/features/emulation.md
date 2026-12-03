@@ -96,9 +96,8 @@ action on it thaws it first. `throttled` undoes both and releases the debugger.
 
 ## The playbook
 
-The `emulation` playbook (`crates/vexdom-core/assets/skills/emulation/SKILL.md`) is served as the MCP
-prompt `emulation`, the resource `skill://emulation/SKILL.md`, and through
-`guide {"topic":"emulation"}`.
+The `emulation` playbook (`crates/vexdom-core/assets/skills/emulation/SKILL.md`) reaches MCP clients
+through `guide {"topic":"emulation"}`.
 
 ---
 

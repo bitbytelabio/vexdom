@@ -1,6 +1,6 @@
 //! The browser as an MCP client sees it (ADR-029): three tools — `snapshot` looks at the page,
-//! `act` runs any action the extension or the Bridge offers, `guide` lists them and the
-//! playbooks. Results are sealed, fenced and turned into images where they hold one.
+//! `act` runs any action the extension or the Bridge offers, `guide` lists them and opens a
+//! group's guide. Results are sealed, fenced and turned into images where they hold one.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -94,7 +94,7 @@ snapshot looks at the active tab: by default its accessibility tree, each contro
 find: \"text\" keeps matching lines, viewport: true only what is on screen, offset reads on where a cut answer stopped; \
 as: \"markdown\" reads its text (outline: true lists the headings, filter keeps matching sections); as: \"image\" captures it (annotate: true draws each ref on its element, ifChanged: true skips a capture identical to the last). \
 act runs one action — {{\"do\":\"clickElement\",\"target\":\"e5\"}} — or several in order — {{\"batch\":[{{\"do\":…}},…],\"bail\":true}}. \
-guide lists every action by group and the playbooks; guide {{\"topic\":\"<action>\"}} gives one action's input. \
+guide lists every action by group; guide {{\"topic\":\"<action|group>\"}} opens one: an action's input or a group's guide. \
 Target an element by its ref — \"e5\" or {{\"ref\":\"e5\"}} — or by a locator such as {{\"selector\"|\"text\"|\"role\"|\"label\"|\"nth\"}}. \
 Refs stay valid until the next snapshot of that tab; an unknown or stale ref is refused (UNKNOWN_REF, STALE_REF, NO_SNAPSHOT), so take a new snapshot then. \
 Actions on a snapshotted tab (click, hover, fill, type, select, press, submit, scroll, drag, wait, navigate) answer with the snapshot delta they caused, so a fresh snapshot is rarely needed. \
@@ -104,7 +104,7 @@ Pass a placeholder through unchanged as the value of act {{\"do\":\"fillInput\"}
 Anywhere else it is refused, and it is never yours to read, rebuild or repeat. \
 SITE_BLOCKED means the user has put that site off-limits to Vexdom: do not retry it or reach it another way — tell the user. \
 {} Every page result is wrapped in <<<untrusted-page-data:TAG>>> markers. \
-Playbooks: guide() lists them; MCP clients also see them as prompts and skills.",
+guide {{\"topic\":\"vexdom\"}} explains the snapshot → act → delta loop.",
         vexdom_core::guardrails::fence::FENCE_NOTE,
     )
 }
@@ -162,8 +162,8 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": GUIDE_TOOL,
-            "title": "Browser actions and playbooks",
-            "description": "Without a topic: whether a browser is connected, every action you can run with act, by group, and the playbooks. With a topic: one action's description and input, a group's guide, or a playbook.",
+            "title": "Browser actions and guides",
+            "description": "Without a topic: whether a browser is connected and every action you can run with act, by group. With a topic: one action's description and input, a group's guide, or vexdom (the core skill).",
             "inputSchema": object_schema(json!({"topic": {"type": "string"}}), &[]),
             "annotations": {"readOnlyHint": true, "openWorldHint": false},
         }),
@@ -435,19 +435,7 @@ impl Host {
             Ok(data) => {
                 let (mut data, webmcp) = split_webmcp(data);
                 slim_echo(action, &mut data);
-                let data = &data;
-                let body = match (
-                    data.get("result"),
-                    data.get("snapshot").and_then(Value::as_str),
-                ) {
-                    (Some(result), Some(delta))
-                        if data.as_object().is_some_and(|o| o.len() == 2) =>
-                    {
-                        format!("{}\n{delta}", result)
-                    }
-                    _ => data.to_string(),
-                };
-                let mut text = self.fenced(action, seal_secrets(&body));
+                let mut text = self.fenced(action, sealed_compact(&data));
                 if let Some(note) =
                     webmcp.and_then(|context| announcement(&context, Surface::Mcp, None))
                 {
@@ -792,7 +780,7 @@ impl Host {
             let line = match &result {
                 Ok(data) => {
                     let (data, webmcp) = split_webmcp(data);
-                    let mut line = format!("{}. {label} ok: {}", at + 1, compact(&data));
+                    let mut line = format!("{}. {label} ok: {}", at + 1, sealed_compact(&data));
                     if let Some(note) =
                         webmcp.and_then(|context| announcement(&context, Surface::Mcp, None))
                     {
@@ -802,12 +790,12 @@ impl Host {
                 }
                 Err(error) => {
                     failed = true;
-                    format!(
+                    seal_secrets(&format!(
                         "{}. {label} failed: {}: {}",
                         at + 1,
                         error.code,
                         error.message
-                    )
+                    ))
                 }
             };
             lines.push(line);
@@ -816,7 +804,7 @@ impl Host {
                 break;
             }
         }
-        let body = seal_secrets(&lines.join("\n"));
+        let body = lines.join("\n");
         ToolReply {
             content: vec![json!({"type": "text", "text": self.fenced("page.batch", body)})],
             is_error: failed && bail,
@@ -924,12 +912,12 @@ impl Host {
             data["hint"] = json!("Open your browser with the Vexdom extension loaded.");
             return Ok(data);
         }
-        let monitors = self
-            .bridge
-            .invoke("page.monitorStatus", &json!({}))
-            .await
-            .result;
-        if let Ok(monitors) = monitors
+        let (none, brief) = (json!({}), json!({"maxPerKind": 1}));
+        let (monitors, page) = futures::join!(
+            self.bridge.invoke("page.monitorStatus", &none),
+            self.bridge.invoke("page.getPageInfo", &brief),
+        );
+        if let Ok(monitors) = monitors.result
             && let Some(list) = monitors
                 .get("monitors")
                 .and_then(Value::as_array)
@@ -941,11 +929,7 @@ impl Host {
                     .collect(),
             );
         }
-        let page = self
-            .bridge
-            .invoke("page.getPageInfo", &json!({"maxPerKind": 1}))
-            .await
-            .result;
+        let page = page.result;
         let mut hints = Vec::new();
         if base.get("manifestInSync") == Some(&Value::Bool(false)) {
             hints.push("The extension and Vexdom Bridge are different versions, which is normal while one of them waits on an update. Your tool list came from the extension, which is what runs the tools, so it is the right one. Use the tools you were given and do not improvise around one you think should exist.".to_owned());
@@ -1139,7 +1123,7 @@ fn status_line(status: &ActionResult) -> String {
     seal_secrets(&line)
 }
 
-/// Every offered action by group, then the playbooks.
+/// Every offered action by group, then the guides to open.
 fn guide_index(offer: &Offer) -> String {
     let mut lines = vec![format!(
         "Actions (call {ACT_TOOL} {{\"do\":\"<name>\", ...}}; {GUIDE_TOOL} {{\"topic\":\"<name>\"}} gives one's input):"
@@ -1172,11 +1156,8 @@ fn guide_index(offer: &Offer) -> String {
     }
     lines.push(String::new());
     lines.push(format!(
-        "Playbooks ({GUIDE_TOOL} {{\"topic\":\"<name>\"}}):"
+        "Guides ({GUIDE_TOOL} {{\"topic\":\"<name>\"}}): vexdom — the snapshot → act → delta loop; any group name above — its guide and every action's input."
     ));
-    for skill in skills::mcp_skills() {
-        lines.push(format!("{} — {}", skill.name, skill.description));
-    }
     lines.join("\n")
 }
 
@@ -1198,9 +1179,9 @@ fn guide_topic(topic: &str, offer: &Offer) -> Option<String> {
             .collect();
         let mut parts = vec![format!("# The {group} guide")];
         if let Some(tg) = tool_group(group) {
-            let loaded = skills::load_skills();
+            let bundled = skills::bundled_skills();
             for name in tg.skills {
-                if let Some(skill) = loaded.iter().find(|skill| skill.name == name) {
+                if let Some(skill) = bundled.iter().find(|skill| skill.name == name) {
                     parts.push(skill.body.trim().to_owned());
                 }
             }
@@ -1244,13 +1225,10 @@ fn guide_topic(topic: &str, offer: &Offer) -> Option<String> {
         return Some(text);
     }
     let (name, path) = topic.split_once('/')?;
-    playbooks
+    skills::BUNDLED_FILES
         .iter()
-        .find(|skill| skill.name == name)?
-        .files
-        .iter()
-        .find(|(file, _)| file == path)
-        .map(|(_, body)| (*body).to_owned())
+        .find(|(skill, file, _)| *skill == name && *file == path)
+        .map(|(_, _, body)| (*body).to_owned())
 }
 
 /// Element actions whose result echoes the element back (`tag`, `selector`, `bounds`).
@@ -1325,6 +1303,20 @@ pub fn compact(data: &Value) -> String {
             Value::String(text) => text.clone(),
             other => other.to_string(),
         },
+    }
+}
+
+/// `compact`, sealed. A delta was sealed by the Bridge when it rendered it, so only the result is
+/// scanned.
+fn sealed_compact(data: &Value) -> String {
+    match (
+        data.get("result"),
+        data.get("snapshot").and_then(Value::as_str),
+    ) {
+        (Some(result), Some(delta)) if data.as_object().is_some_and(|o| o.len() == 2) => {
+            format!("{}\n{delta}", seal_secrets(&result.to_string()))
+        }
+        _ => seal_secrets(&compact(data)),
     }
 }
 

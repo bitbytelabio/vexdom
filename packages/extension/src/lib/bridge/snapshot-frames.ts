@@ -49,8 +49,9 @@ const originOf = (url: string): string | undefined => {
 
 /**
  * The tab's snapshot, from the top document down, with `tabId` so the Bridge keys refs by tab.
- * On Chrome a frame learns its id only from the background: every frame gets a content script
- * first, so it is listening when its parent posts it a nonce during the walk.
+ * Frames are probed only when the top document has some. On Chrome a frame learns its id only
+ * from the background, by the nonce its parent posts it during the walk: a frame that had no
+ * content script missed that nonce, so the top document is walked again once it has one.
  */
 export async function snapshotTab(tabId: number, input: unknown): Promise<ActionResult> {
   const asked = (input ?? {}) as SnapshotInput;
@@ -61,46 +62,55 @@ export async function snapshotTab(tabId: number, input: unknown): Promise<Action
     await requestsSettled(tabId, REQUESTS_CAP_MS);
   }
   const stitching = asked.includeFrames !== false;
-  let children = stitching ? await childFrames(tabId) : [];
   let top = await invokeInFrame(tabId, TOP_FRAME, snapshot.name, asked as never);
   if (!top.ok && top.error.code === 'TAB_UNREACHABLE' && (await isLoading(tabId))) {
-    // The action started a navigation that tore the old document down mid-call: read the new
-    // one, whose frames have new ids.
+    // The action started a navigation that tore the old document down mid-call: read the new one.
     await awaitLoad(tabId);
-    if (stitching) children = await childFrames(tabId);
     top = await invokeInFrame(tabId, TOP_FRAME, snapshot.name, asked as never);
   }
   if (!top.ok) return top;
-  const tree = top.data as PageSnapshot;
-  if (stitching) {
+  let tree = top.data as PageSnapshot;
+  if (stitching && tree.frames.length) {
     // A child frame is walked whole: the selector scopes the document it was asked of.
     const child: SnapshotInput = { interactive: asked.interactive, maxNodes: asked.maxNodes, includeFrames: true };
+    const { frames: children, injected } = await childFrames(tabId);
+    // A frame that only just got its content script missed the nonce the first walk posted it.
+    if (injected && tree.frames.some((slot) => slot.frameId === undefined && slot.probe)) {
+      const again = await invokeInFrame(tabId, TOP_FRAME, snapshot.name, asked as never);
+      if (again.ok) tree = again.data as PageSnapshot;
+    }
     await stitch(tabId, tree.frames, child, children, 1);
   }
   return success({ ...tree, tabId });
 }
 
-/** Every frame below the top one, each with a content script by the time this returns. */
-async function childFrames(tabId: number): Promise<number[]> {
+/**
+ * Every frame below the top one, each with a content script by the time this returns, and
+ * whether any had to be given one.
+ */
+async function childFrames(tabId: number): Promise<{ frames: number[]; injected: boolean }> {
   let found: { frameId: number }[];
   try {
     found = await browser.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => true });
   } catch {
-    return [];
+    return { frames: [], injected: false };
   }
   const frames = found.map(({ frameId }) => frameId).filter((frameId) => frameId !== TOP_FRAME);
+  let injected = false;
   await Promise.all(
     frames.map(async (frameId) => {
-      if (!(await describeFrame(tabId, frameId))) await injectContentScript(tabId, frameId);
+      if (await describeFrame(tabId, frameId)) return;
+      injected = true;
+      await injectContentScript(tabId, frameId);
     }),
   );
-  return frames;
+  return { frames, injected };
 }
 
 /** The frame that holds `nonce`: every frame is asked, a few times; a nonce two frames hold names neither. */
 export async function claimFrame(tabId: number, nonce: string): Promise<number | undefined> {
   const slot: FrameSlot = { node: 0, probe: nonce, sameOrigin: false };
-  await claim(tabId, [slot], await childFrames(tabId));
+  await claim(tabId, [slot], (await childFrames(tabId)).frames);
   return slot.frameId;
 }
 

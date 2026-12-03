@@ -37,8 +37,7 @@ runs in every document the tab loads from now on, before the page's own scripts.
   task is done.
 
 Use it to stub an API before the app boots, set a flag the page reads at startup, record events
-from the first moment (`window.__events = []; addEventListener(…)`), or register WebMCP tools (see
-the `webmcp-gen` playbook).
+from the first moment (`window.__events = []; addEventListener(…)`), or register WebMCP tools.
 
 ## A reusable toolkit
 

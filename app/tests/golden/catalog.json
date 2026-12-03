@@ -150,8 +150,8 @@
   },
   {
     "name": "guide",
-    "title": "Browser actions and playbooks",
-    "description": "Without a topic: whether a browser is connected, every action you can run with act, by group, and the playbooks. With a topic: one action's description and input, a group's guide, or a playbook.",
+    "title": "Browser actions and guides",
+    "description": "Without a topic: whether a browser is connected and every action you can run with act, by group. With a topic: one action's description and input, a group's guide, or vexdom (the core skill).",
     "inputSchema": {
       "type": "object",
       "properties": {

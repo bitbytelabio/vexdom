@@ -125,9 +125,8 @@ elicitation prompt. No answer is `APPROVAL_TIMEOUT`; a refusal is `DECLINED`. Se
 
 ## The playbook
 
-The `downloads` playbook (`crates/vexdom-core/assets/skills/downloads/SKILL.md`) is served over MCP
-as the prompt `downloads`, the resource `skill://downloads/SKILL.md`, and through
-`guide {"topic":"downloads"}`.
+The `downloads` playbook (`crates/vexdom-core/assets/skills/downloads/SKILL.md`) reaches MCP clients
+through `guide {"topic":"downloads"}`.
 
 ---
 

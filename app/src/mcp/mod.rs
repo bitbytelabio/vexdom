@@ -1,7 +1,7 @@
 //! `vexdom mcp`: a stdio MCP server on rmcp (ADR-029), dual era — 2026-07-28 (`server/discover`,
 //! stateless requests) and the legacy `initialize` handshake. Three tools (`snapshot`, `act`,
-//! `guide`), the playbooks as prompts, `skill://` resources and skills-extension entries, and the
-//! active page as `vexdom://page/*` resources.
+//! `guide`), the core skill as `skill://` resources and a skills-extension entry; catalog results
+//! carry 2026-07-28 cache hints.
 
 pub mod host;
 
@@ -12,12 +12,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ElicitRequestParams,
-    GetPromptRequestParams, GetPromptResponse, GetPromptResult, GetSkillRequestParams,
-    GetSkillResult, Implementation, InputRequest, InputRequiredResult, InputResponses,
-    ListPromptsResult, ListResourcesResult, ListSkillsResult, ListToolsResult,
-    PaginatedRequestParams, Prompt, PromptMessage, ReadResourceRequestParams, ReadResourceResponse,
-    ReadResourceResult, Resource, ResourceContents, Role, ServerCapabilities, ServerConfig, Skill,
+    CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
+    DiscoverResult, ElicitRequestParams, GetSkillRequestParams, GetSkillResult, Implementation,
+    InputRequest, InputRequiredResult, InputResponses, ListResourcesResult, ListSkillsResult,
+    ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
+    ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerConfig, Skill,
     SkillFrontmatter, SkillResource, SkillResources, Tool, ToolAnnotations,
 };
 use rmcp::service::RequestContext;
@@ -34,30 +33,13 @@ use vexdom_client::Bridge;
 /// text past this is cut with a note saying how to narrow it.
 pub const DEFAULT_MAX_OUTPUT: usize = 20_000;
 
+/// How long a 2026-07-28 client may reuse the catalog: tools, resources and skills are fixed for
+/// the life of this process.
+const CATALOG_TTL_MS: u64 = 3_600_000;
+
 pub struct Options {
     pub max_output: Option<usize>,
 }
-
-const RESOURCES: [(&str, &str, &str, &str); 3] = [
-    (
-        "vexdom://page/current",
-        "Active page snapshot",
-        "Full page.getPageInfo snapshot of the active tab: metadata, layout diagram, headings, interactive inventory.",
-        "application/json",
-    ),
-    (
-        "vexdom://page/diagram",
-        "Active page layout diagram",
-        "Text diagram of the active tab’s landmark regions — the cheapest useful view of a page.",
-        "text/plain",
-    ),
-    (
-        "vexdom://page/text",
-        "Active page text",
-        "Rendered text of the active tab.",
-        "text/plain",
-    ),
-];
 
 pub fn run(opts: Options) -> ExitCode {
     vexdom_client::block_on(async move {
@@ -347,7 +329,6 @@ impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder()
-                .enable_prompts()
                 .enable_resources()
                 .enable_tools()
                 .enable_skills()
@@ -357,6 +338,18 @@ impl ServerHandler for Server {
         .with_instructions(host::instructions())
     }
 
+    async fn discover(
+        &self,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<DiscoverResult, ErrorData> {
+        Ok(DiscoverResult::from_server_info(
+            self.supported_protocol_versions().into_owned(),
+            self.get_info(),
+        )
+        .with_ttl_ms(CATALOG_TTL_MS)
+        .with_cache_scope(CacheScope::Public))
+    }
+
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
@@ -364,7 +357,9 @@ impl ServerHandler for Server {
     ) -> Result<ListToolsResult, ErrorData> {
         Ok(ListToolsResult::with_all_items(
             host::tool_definitions().into_iter().map(tool_of).collect(),
-        ))
+        )
+        .with_ttl_ms(CATALOG_TTL_MS)
+        .with_cache_scope(CacheScope::Public))
     }
 
     async fn call_tool(
@@ -423,49 +418,12 @@ impl ServerHandler for Server {
         Ok(self.drive(pending, &context).await)
     }
 
-    async fn list_prompts(
-        &self,
-        _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
-    ) -> Result<ListPromptsResult, ErrorData> {
-        Ok(ListPromptsResult::with_all_items(
-            skills::mcp_skills()
-                .into_iter()
-                .map(|skill| Prompt::new(skill.name, Some(skill.description), None))
-                .collect(),
-        ))
-    }
-
-    async fn get_prompt(
-        &self,
-        request: GetPromptRequestParams,
-        _context: RequestContext<RoleServer>,
-    ) -> Result<GetPromptResponse, ErrorData> {
-        let skill = skills::mcp_skills()
-            .into_iter()
-            .find(|skill| skill.name == request.name)
-            .ok_or_else(|| {
-                ErrorData::invalid_params(format!("unknown prompt {:?}", request.name), None)
-            })?;
-        let mut result =
-            GetPromptResult::new(vec![PromptMessage::new_text(Role::User, skill.body())]);
-        result.description = Some(skill.description);
-        Ok(GetPromptResponse::Complete(result))
-    }
-
     async fn list_resources(
         &self,
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
-        let mut resources: Vec<Resource> = RESOURCES
-            .iter()
-            .map(|(uri, name, description, mime)| {
-                Resource::new(*uri, *name)
-                    .with_description(*description)
-                    .with_mime_type(*mime)
-            })
-            .collect();
+        let mut resources = Vec::new();
         for skill in skills::mcp_skills() {
             for (path, body) in &skill.files {
                 resources.push(
@@ -475,7 +433,9 @@ impl ServerHandler for Server {
                 );
             }
         }
-        Ok(ListResourcesResult::with_all_items(resources))
+        Ok(ListResourcesResult::with_all_items(resources)
+            .with_ttl_ms(CATALOG_TTL_MS)
+            .with_cache_scope(CacheScope::Public))
     }
 
     async fn read_resource(
@@ -484,14 +444,10 @@ impl ServerHandler for Server {
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
         let uri = request.uri.as_str();
-        let (text, mime) = match skill_file(uri) {
-            Some(body) => (body.to_owned(), "text/markdown"),
-            None => read_page_resource(&self.host, uri)
-                .await
-                .map_err(|message| ErrorData::invalid_params(message, None))?,
-        };
+        let body = skill_file(uri)
+            .ok_or_else(|| ErrorData::invalid_params(format!("Unknown resource: {uri}"), None))?;
         Ok(ReadResourceResponse::Complete(ReadResourceResult::new(
-            vec![ResourceContents::text(text, uri).with_mime_type(mime)],
+            vec![ResourceContents::text(body, uri).with_mime_type("text/markdown")],
         )))
     }
 
@@ -500,7 +456,9 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListSkillsResult, ErrorData> {
-        Ok(ListSkillsResult::with_all_items(skill_entries()))
+        Ok(ListSkillsResult::with_all_items(skill_entries())
+            .with_ttl_ms(CATALOG_TTL_MS)
+            .with_cache_scope(CacheScope::Public))
     }
 
     async fn get_skill(
@@ -514,49 +472,6 @@ impl ServerHandler for Server {
             .map(GetSkillResult::new)
             .ok_or_else(|| ErrorData::invalid_params(format!("no skill at {}", request.uri), None))
     }
-}
-
-async fn read_page_resource(host: &Host, uri: &str) -> Result<(String, &'static str), String> {
-    let Some((_, _, _, mime)) = RESOURCES.iter().find(|(known, ..)| *known == uri) else {
-        return Err(format!("Unknown resource: {uri}"));
-    };
-    let (action, input) = if uri == "vexdom://page/text" {
-        ("page.extractText", json!({"format": "text"}))
-    } else {
-        (
-            "page.getPageInfo",
-            json!({"maxPerKind": if uri == "vexdom://page/diagram" { 1 } else { 30 }}),
-        )
-    };
-    let data = host
-        .bridge
-        .invoke(action, &input)
-        .await
-        .result
-        .map_err(|error| format!("{}: {}", error.code, error.message))?;
-    let body = match uri {
-        "vexdom://page/text" => data
-            .get("content")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
-        "vexdom://page/diagram" => data
-            .get("layout")
-            .and_then(|l| l.get("diagram"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
-        _ => serde_json::to_string_pretty(&data).unwrap_or_default(),
-    };
-    let config = vexdom_core::config::read_agent_config();
-    let policy = vexdom_core::guardrails::policy_from(&config.guardrails, &config.require_approval);
-    let sealed = vexdom_core::guardrails::secrets::seal_secrets(&body);
-    let text = if policy.fence.enabled {
-        vexdom_core::guardrails::fence::fence(&sealed, &vexdom_core::guardrails::fence::fence_tag())
-    } else {
-        sealed
-    };
-    Ok((text, mime))
 }
 
 /// `vexdom mcp call <tool> [json]`: one tool call through the same host an MCP client talks to, for

@@ -77,11 +77,13 @@ fn stdio_session_drives_the_page_through_refs() {
         let mut mcp = Session::start(&home).await;
         let init = mcp.initialize().await;
         assert_eq!(init["result"]["serverInfo"]["name"], "vexdom");
-        for capability in ["tools", "prompts", "resources"] {
+        for capability in ["tools", "resources"] {
             assert!(init["result"]["capabilities"].get(capability).is_some(), "{init}");
         }
+        assert!(init["result"]["capabilities"].get("prompts").is_none(), "{init}");
 
         let listed = mcp.request("tools/list", json!({})).await;
+        assert!(listed["result"].get("ttlMs").is_none(), "{listed}");
         let tools = listed["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().filter_map(|tool| tool["name"].as_str()).collect();
         assert_eq!(names, ["snapshot", "act", "guide"]);
@@ -173,12 +175,29 @@ fn stdio_session_drives_the_page_through_refs() {
         assert!(unknown.contains("UNKNOWN_ACTION"), "{unknown}");
 
         let guide = mcp.call("guide", json!({})).await;
-        assert!(guide.contains("Actions (call act") && guide.contains("vexdom — "), "{guide}");
+        assert!(guide.contains("Actions (call act") && guide.contains("Guides (guide"), "{guide}");
         let action = mcp.call("guide", json!({"topic": "clickElement"})).await;
         assert!(action.starts_with("clickElement: ") && action.contains("read-only: no"), "{action}");
+        let group = mcp.call("guide", json!({"topic": "network"})).await;
+        assert!(group.contains("# The network guide"), "{group}");
 
-        let prompts = mcp.request("prompts/list", json!({})).await;
-        assert!(prompts["result"]["prompts"].as_array().unwrap().iter().any(|p| p["name"] == "vexdom"), "{prompts}");
+        let resources = mcp.request("resources/list", json!({})).await;
+        let uris: Vec<&str> = resources["result"]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|resource| resource["uri"].as_str())
+            .collect();
+        assert_eq!(
+            uris,
+            [
+                "skill://vexdom/SKILL.md",
+                "skill://vexdom/references/batch.md",
+                "skill://vexdom/references/read.md",
+                "skill://vexdom/references/snapshot-refs.md",
+            ],
+            "{resources}"
+        );
         let skill = mcp.request("resources/read", json!({"uri": "skill://vexdom/SKILL.md"})).await;
         let body = skill["result"]["contents"][0]["text"].as_str().unwrap_or("");
         assert!(body.contains("name: vexdom"), "{skill}");
@@ -192,9 +211,13 @@ fn stdio_session_drives_the_page_through_refs() {
             discovered["result"]["supportedVersions"].as_array().unwrap().iter().any(|v| v == MODERN),
             "{discovered}"
         );
+        assert_eq!(discovered["result"]["ttlMs"], 3_600_000, "{discovered}");
+        assert_eq!(discovered["result"]["cacheScope"], "public", "{discovered}");
         let listed = modern.request("tools/list", json!({"_meta": modern_meta()})).await;
         assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(3), "{listed}");
         assert_eq!(listed["result"]["resultType"], "complete", "{listed}");
+        assert_eq!(listed["result"]["ttlMs"], 3_600_000, "{listed}");
+        assert_eq!(listed["result"]["cacheScope"], "public", "{listed}");
         let skills = modern.request("skills/list", json!({"_meta": modern_meta()})).await;
         assert!(skills.to_string().contains("skill://vexdom/SKILL.md"), "{skills}");
 

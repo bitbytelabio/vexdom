@@ -1,12 +1,12 @@
 # Tools
 
-What `vexdom mcp` serves: three tools (`snapshot`, `act`, `guide`), the page and playbook
-resources, and the playbooks as prompts. An MCP client you register and the side panel's own agent
+What `vexdom mcp` serves: three tools (`snapshot`, `act`, `guide`) and the core `vexdom` skill as
+`skill://` resources and a Skills-extension entry. An MCP client you register and the side panel's own agent
 see the same three tools. Every browser action runs through `act`; this page ends with the list of
 them.
 
 Source: [`app/src/mcp/host.rs`](../../app/src/mcp/host.rs) (tools) and
-[`app/src/mcp/mod.rs`](../../app/src/mcp/mod.rs) (server, resources, prompts). The actions come
+[`app/src/mcp/mod.rs`](../../app/src/mcp/mod.rs) (server, resources, skills). The actions come
 from [`tools.chromium.json`](../../crates/vexdom-core/assets/tools.chromium.json),
 [`tools.firefox.json`](../../crates/vexdom-core/assets/tools.firefox.json) and
 [`bridge-actions.json`](../../crates/vexdom-core/assets/bridge-actions.json).
@@ -190,8 +190,8 @@ Actions (call act {"do":"<name>", ...}; guide {"topic":"<name>"} gives one's inp
 core: getPageInfo, scrollTo, clickElement, …
 captcha — get past a “verify you are human” check: reCAPTCHA, hCaptcha, Turnstile: findCaptcha, solveCaptcha (Chromium only)
 …
-Playbooks (guide {"topic":"<name>"}):
-vexdom — …
+
+Guides (guide {"topic":"<name>"}): vexdom — the snapshot → act → delta loop; any group name above — its guide and every action's input.
 ```
 
 - `core` lists the offered actions that belong to no group.
@@ -205,35 +205,30 @@ vexdom — …
 | --- | --- |
 | `status` | The connection status as JSON |
 | An offered action, any accepted spelling | `<name>: <description>`, `read-only: yes\|no`, and `input:` its schema with shared-argument descriptions removed |
-| A group name (`network`, `flows`…) | `# The <group> guide`: the bodies of the group's playbooks, then each offered member described as above. With none offered: *None of its actions are offered here*, plus *they run only in a Chromium browser* when that is why |
-| A playbook name (`vexdom`, `dogfood`…) | Its `SKILL.md`, and the names of its reference files |
-| `<playbook>/<path>` (`dogfood/references/issue-taxonomy.md`) | That file |
+| A group name (`network`, `flows`…) | `# The <group> guide`: the bundled bodies of the group's playbooks, then each offered member described as above. With none offered: *None of its actions are offered here*, plus *they run only in a Chromium browser* when that is why |
+| `vexdom` | Its `SKILL.md`, and the names of its reference files |
+| `<skill>/<path>` (`vexdom/references/batch.md`) | That file of any bundled skill |
 
 Anything else is refused with `UNKNOWN_TOPIC`, the three closest topics, and the index.
 
 ---
 
-## Resources and prompts
+## Resources and skills
 
 | URI | MIME type | Content |
 | --- | --- | --- |
-| `vexdom://page/current` | `application/json` | `page.getPageInfo` of the active tab (`maxPerKind: 30`), pretty-printed |
-| `vexdom://page/diagram` | `text/plain` | The `layout.diagram` text of `page.getPageInfo` (`maxPerKind: 1`) |
-| `vexdom://page/text` | `text/plain` | `page.extractText` with `format: "text"` |
-| `skill://<name>/SKILL.md`, `skill://<name>/<path>` | `text/markdown` | Every file of every MCP playbook |
+| `skill://vexdom/SKILL.md`, `skill://vexdom/references/<file>` | `text/markdown` | Every file of the core skill |
 
-Page resources are sealed and fenced like tool results. An unknown URI is an `invalid_params`
-error.
+An unknown URI is an `invalid_params` error. No prompts are served.
 
-The playbooks are the bundled skills listed in `MCP_SKILLS`
-([`skills.rs`](../../crates/vexdom-core/src/skills.rs)), from
-[`crates/vexdom-core/assets/skills/`](../../crates/vexdom-core/assets/skills/). They reach a client
-as:
+The served skills are those listed in `MCP_SKILLS`
+([`skills.rs`](../../crates/vexdom-core/src/skills.rs)): only `vexdom`, from
+[`crates/vexdom-core/assets/skills/vexdom/`](../../crates/vexdom-core/assets/skills/vexdom/). It
+reaches a client as the `skill://` resources above, a Skills-extension entry, and
+`guide {"topic": "vexdom"}`. The group playbooks are read through `guide {"topic": "<group>"}`.
 
-- **prompts**: one per playbook, named after it, whose message is its `SKILL.md`;
-- **resources**: the `skill://` files above;
-- **Skills extension** entries, for clients that load it;
-- `guide {"topic": "<name>"}`.
+For a 2026-07-28 client, `server/discover`, `tools/list`, `resources/list` and `skills/list` carry
+`ttlMs: 3600000` and `cacheScope: "public"`; a legacy client gets none.
 
 ---
 

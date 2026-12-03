@@ -1,8 +1,9 @@
 # Skills
 
-Skills are markdown playbooks that tell an agent how to handle a kind of job. Vexdom ships 31 of
-them inside the binary. The side panel routes each instruction to one; MCP clients get them as
-prompts, `skill://` resources and `guide` topics. You can add, override or pin your own.
+Skills are markdown playbooks that tell an agent how to handle a kind of job. Vexdom ships 27 of
+them inside the binary. The side panel routes each instruction to one; MCP clients get the core
+`vexdom` skill as `skill://` resources, and the group playbooks through `guide {"topic":"<group>"}`.
+You can add, override or pin your own.
 
 ```sh
 vexdom skills          # every skill the router can see, and where it came from
@@ -19,29 +20,27 @@ They live in `crates/vexdom-core/assets/skills/<name>/SKILL.md`.
 | --- | --- |
 | Core playbook for MCP clients | `vexdom` (snapshot, act on refs, read the delta; reference files `references/batch.md`, `references/read.md`, `references/snapshot-refs.md`) |
 | Action groups | `navigation`, `input`, `page-storage`, `code`, `downloads`, `drag`, `network`, `emulation`, `dialogs`, `capture`, `devtools`, `webmcp` |
-| Tasks | `flows`, `auth`, `page-state`, `captcha`, `page-theming`, `page-diagnostics`, `monitor-progress`, `scheduled-jobs`, `browser-control`, `browse-navigation`, `page-research`, `page-scripting`, `dogfood`, `derive-client`, `webmcp-gen`, `slack` |
+| Tasks | `flows`, `auth`, `page-state`, `captcha`, `page-theming`, `page-diagnostics`, `monitor-progress`, `scheduled-jobs`, `browser-control`, `browse-navigation`, `page-research`, `page-scripting` |
 | Side panel only | `a-eye`, `site-mapper` |
 
-`a-eye` and `site-mapper` drive side-panel run modes and are not served over MCP. The other 29 are.
+`a-eye` and `site-mapper` drive side-panel run modes; the task playbooks (`webmcp`, `page-research`…)
+are side-panel skills too.
 
 ---
 
 ## Skills over MCP
 
-`vexdom mcp` serves the 29 playbooks four ways:
+`vexdom mcp` serves one skill, the core `vexdom` playbook:
 
 | | |
 | --- | --- |
-| **Prompts** | One per playbook, named after it (`network`); the body without its front matter |
-| **Resources** | `skill://<name>/SKILL.md`, and each reference file as `skill://<name>/<path>` |
+| **Resources** | `skill://vexdom/SKILL.md`, and each reference file as `skill://vexdom/<path>` |
 | **Skills extension** | The same files, for clients that support it |
-| **`guide`** | `guide` with no topic lists every playbook with its description; `guide {"topic":"<name>"}` returns one, `guide {"topic":"vexdom/references/batch.md"}` a reference file |
+| **`guide`** | `guide {"topic":"vexdom"}` returns it, `guide {"topic":"vexdom/references/batch.md"}` a reference file |
 
-Where a group and a playbook share a name (`network`), `guide {"topic":"network"}` returns the
-group's guide: its playbook and each action's input.
-
-The side-panel agent talks to the same three-tool server, so it opens a playbook mid-run the same
-way, with `guide`.
+A group playbook is read through its group's guide: `guide {"topic":"network"}` returns the
+`network` playbook and each action's input. `guide {"topic":"<skill>/<path>"}` returns a file of any
+bundled skill.
 
 ---
 
@@ -117,9 +116,8 @@ later ones shadowing earlier ones by name:
 
 All three are re-read on every run, so an edit applies to the next instruction.
 
-Your copy of a bundled skill is used by side-panel routing and by a group's guide
-(`guide {"topic":"captcha"}`). MCP prompts, `skill://` resources and playbook topics always serve the
-bundled text.
+Your copy of a bundled skill is used by side-panel routing. MCP clients always get the bundled text:
+`skill://` resources, the Skills extension and every `guide` topic, group guides included.
 
 ---
 

@@ -1,13 +1,16 @@
 //! One browser's side-panel runs (`service.ts`): an instruction admitted and its agent started, and
 //! every tool call that agent makes, through the run's scope, guardrails and approvals.
 
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -309,6 +312,20 @@ pub struct AgentSession {
     code_listed: RefCell<HashSet<String>>,
     /// Per conversation, the sites the user allowed it to act on in Ask and Follow-a-plan modes.
     allowed_sites: RefCell<HashMap<String, Vec<String>>>,
+}
+
+/// A turn whose driver panicked ends as a failure, so the panel stops waiting and the slot is freed.
+fn turn_panicked(run_id: &str, panic: &(dyn Any + Send)) -> RunError {
+    let message = panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("unknown panic");
+    log::log(&format!("agent run {run_id} panicked: {message}"));
+    run_error(
+        "AGENT_FAILED",
+        "Vexdom hit an internal error while reading the agent's answer. Send the instruction again; the details are in the Vexdom log.",
+    )
 }
 
 impl AgentSession {
@@ -1270,9 +1287,14 @@ impl AgentSession {
             signal: &run.abort,
             emit: &emit,
         };
+        let turn = AssertUnwindSafe(run_instruction(request))
+            .catch_unwind()
+            .map(|caught| {
+                caught.unwrap_or_else(|panic| Err(turn_panicked(&run.id, panic.as_ref())))
+            });
         let outcome = match allowance {
-            Some(ms) => abort_after(run_instruction(request), &run.abort, ms).await,
-            None => run_instruction(request).await,
+            Some(ms) => abort_after(turn, &run.abort, ms).await,
+            None => turn.await,
         };
         match outcome {
             Ok(outcome) => {

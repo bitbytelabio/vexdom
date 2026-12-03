@@ -96,9 +96,9 @@ Over MCP the commands it names are `act {"do":"listSiteTools",…}` and `act {"d
 
 ## Playbooks
 
-- `webmcp` (`crates/vexdom-core/assets/skills/webmcp/SKILL.md`): using a site's tools. MCP prompt
-  `webmcp`, resource `skill://webmcp/SKILL.md`, `guide {"topic":"webmcp"}`.
-- `webmcp-gen`: writing and validating WebMCP tools for an existing page, in a `webmcp.init.js`.
+- `webmcp` (`crates/vexdom-core/assets/skills/webmcp/SKILL.md`): using a site's tools, a side-panel
+  skill. MCP clients get its essential rule (when to call a `cross-origin` tool) from the core
+  `vexdom` skill.
 
 ---
 

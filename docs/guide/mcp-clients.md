@@ -83,11 +83,11 @@ unloaded with `STALE_REF`, and any ref before the first snapshot with `NO_SNAPSH
 
 | Call | What comes back |
 | --- | --- |
-| `guide {}` | Whether a browser is connected (its name, version, active tab), every action you can run, grouped, and every playbook |
+| `guide {}` | Whether a browser is connected (its name, version, active tab) and every action you can run, grouped |
 | `guide {"topic": "fillInput"}` | One action: its description, whether it is read-only, its input schema |
 | `guide {"topic": "network"}` | A group: its playbook, then each member's description and input |
-| `guide {"topic": "dogfood"}` | A playbook's `SKILL.md`, and the reference files it has |
-| `guide {"topic": "dogfood/references/issue-taxonomy.md"}` | One of those files |
+| `guide {"topic": "vexdom"}` | The core skill's `SKILL.md`, and the reference files it has |
+| `guide {"topic": "vexdom/references/batch.md"}` | One of those files |
 | `guide {"topic": "status"}` | The connection status as JSON |
 
 The action list comes from the extension that is connected, plus the Bridge's own actions (`diff`,
@@ -97,24 +97,24 @@ not offer those actions, so `guide` does not list them there and `act` answers `
 
 ---
 
-## Playbooks
+## The core skill and group guides
 
-The bundled playbooks (driving the browser, navigation, input, storage, network, emulation, dialogs,
-capture, devtools, WebMCP, flows, logging in, diffing and state, captchas, theming, diagnostics,
-monitoring, scheduling, dogfooding a web app, deriving an API client, building WebMCP tools, Slack,
-and more) reach the client four ways:
+One skill, `vexdom`, is served to MCP clients: the loop (snapshot → act → read the delta), refs and
+locators, secrets and approvals, and which group guide to open for what. It reaches the client
+three ways:
 
-- as **prompts**: in Claude Code, `/mcp__vexdom__dogfood` and so on;
-- as **resources**, `skill://<name>/SKILL.md` and `skill://<name>/references/<file>`, as markdown;
+- as **resources**, `skill://vexdom/SKILL.md` and `skill://vexdom/references/<file>`, as markdown;
 - through the MCP **Skills extension** (`io.modelcontextprotocol/skills`), for clients that load it;
-- through `guide {"topic": "<name>"}`.
+- through `guide {"topic": "vexdom"}`.
 
-Start with `vexdom`: it is the loop (snapshot → act → read the delta) and says which playbook to
-open for what. [Skills](features/skills.md) covers how they are written.
+Everything else is a group guide: `guide {"topic": "<group>"}` (`network`, `flows`, `auth`…) gives
+the group's playbook and every action's input. The side panel's task playbooks (dogfooding,
+Slack, building WebMCP tools…) stay with the side panel. [Skills](features/skills.md) covers how
+they are written.
 
-Three page resources are listed too: `vexdom://page/diagram` (a text diagram of the page's
-regions, the cheapest useful view), `vexdom://page/current` (the full `getPageInfo` JSON) and
-`vexdom://page/text` (the rendered text).
+On the 2026-07-28 protocol, `server/discover`, `tools/list`, `resources/list` and `skills/list`
+carry cache hints (`ttlMs` one hour, `cacheScope: public`): the catalog does not change while the
+server runs.
 
 ---
 

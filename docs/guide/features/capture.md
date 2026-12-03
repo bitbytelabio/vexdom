@@ -77,9 +77,8 @@ screencast ends and `recordStop` writes what arrived.
 
 ## The playbook
 
-The `capture` playbook (`crates/vexdom-core/assets/skills/capture/SKILL.md`) is served as the MCP
-prompt `capture`, the resource `skill://capture/SKILL.md`, and through `guide {"topic":"capture"}`.
-The `dogfood` playbook uses recordings as evidence in its bug reports.
+The `capture` playbook (`crates/vexdom-core/assets/skills/capture/SKILL.md`) reaches MCP clients
+through `guide {"topic":"capture"}`.
 
 ---
 

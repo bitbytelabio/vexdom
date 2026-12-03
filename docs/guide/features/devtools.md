@@ -107,9 +107,8 @@ holds the `trace` lease until it stops, and `react install` holds the `react` le
 
 ## The playbook
 
-The `devtools` playbook (`crates/vexdom-core/assets/skills/devtools/SKILL.md`) is served as the MCP
-prompt `devtools`, the resource `skill://devtools/SKILL.md`, and through
-`guide {"topic":"devtools"}`.
+The `devtools` playbook (`crates/vexdom-core/assets/skills/devtools/SKILL.md`) reaches MCP clients
+through `guide {"topic":"devtools"}`.
 
 ---
 

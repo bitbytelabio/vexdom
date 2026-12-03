@@ -107,7 +107,11 @@ fn cut_point(held: &str) -> usize {
         return 0;
     }
     let limit = floor_boundary(held, held.len() - HOLD);
-    let mut cut = match held[..=limit.min(held.len() - 1)].rfind('\n') {
+    // A byte search: `limit + 1` may fall inside a multi-byte char, and `\n` never occurs in one.
+    let newline = held.as_bytes()[..=limit.min(held.len() - 1)]
+        .iter()
+        .rposition(|byte| *byte == b'\n');
+    let mut cut = match newline {
         Some(at) => at,
         None => {
             if held.len() <= MAX_HOLD {
@@ -247,5 +251,23 @@ mod tests {
         let first = sealer.push(&long);
         assert!(!first.is_empty());
         assert_eq!(first + &sealer.flush(), long);
+    }
+
+    #[test]
+    fn stream_cuts_multibyte_text_on_char_boundaries() {
+        let text =
+            "Không hẳn. Model đang chạy ở đây là Haiku 5.5, một model nhỏ, nhanh và rẻ hơn. "
+                .repeat(6);
+        let chars: Vec<char> = text.chars().collect();
+        for step in [1, 3, 8, 20] {
+            let mut sealer = StreamSealer::default();
+            let mut out = String::new();
+            for piece in chars.chunks(step) {
+                let piece: String = piece.iter().collect();
+                out += &sealer.push(&piece);
+            }
+            out += &sealer.flush();
+            assert_eq!(out, text, "step {step}");
+        }
     }
 }

@@ -39,15 +39,10 @@ pub const BUNDLED: &[(&str, &str)] = &[
     ("captcha", include_str!("../assets/skills/captcha/SKILL.md")),
     ("code", include_str!("../assets/skills/code/SKILL.md")),
     (
-        "derive-client",
-        include_str!("../assets/skills/derive-client/SKILL.md"),
-    ),
-    (
         "devtools",
         include_str!("../assets/skills/devtools/SKILL.md"),
     ),
     ("dialogs", include_str!("../assets/skills/dialogs/SKILL.md")),
-    ("dogfood", include_str!("../assets/skills/dogfood/SKILL.md")),
     (
         "downloads",
         include_str!("../assets/skills/downloads/SKILL.md"),
@@ -100,27 +95,12 @@ pub const BUNDLED: &[(&str, &str)] = &[
         "site-mapper",
         include_str!("../assets/skills/site-mapper/SKILL.md"),
     ),
-    ("slack", include_str!("../assets/skills/slack/SKILL.md")),
     ("vexdom", include_str!("../assets/skills/vexdom/SKILL.md")),
     ("webmcp", include_str!("../assets/skills/webmcp/SKILL.md")),
-    (
-        "webmcp-gen",
-        include_str!("../assets/skills/webmcp-gen/SKILL.md"),
-    ),
 ];
 
 /// The other files of bundled skills: (skill, path inside its folder, body).
 pub const BUNDLED_FILES: &[(&str, &str, &str)] = &[
-    (
-        "dogfood",
-        "references/issue-taxonomy.md",
-        include_str!("../assets/skills/dogfood/references/issue-taxonomy.md"),
-    ),
-    (
-        "dogfood",
-        "templates/report.md",
-        include_str!("../assets/skills/dogfood/templates/report.md"),
-    ),
     (
         "vexdom",
         "references/batch.md",
@@ -138,40 +118,10 @@ pub const BUNDLED_FILES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Bundled skills served over MCP (prompts, `skill://` resources, the skills extension, `guide`).
-/// `a-eye` and `site-mapper` drive side-panel run modes and stay there. `guide` lists them in this
-/// order: the core playbook, the group playbooks, then the task playbooks.
-pub const MCP_SKILLS: &[&str] = &[
-    "vexdom",
-    "navigation",
-    "input",
-    "page-storage",
-    "code",
-    "downloads",
-    "drag",
-    "network",
-    "emulation",
-    "dialogs",
-    "capture",
-    "devtools",
-    "webmcp",
-    "flows",
-    "auth",
-    "page-state",
-    "captcha",
-    "page-theming",
-    "page-diagnostics",
-    "monitor-progress",
-    "scheduled-jobs",
-    "browser-control",
-    "browse-navigation",
-    "page-research",
-    "page-scripting",
-    "dogfood",
-    "derive-client",
-    "webmcp-gen",
-    "slack",
-];
+/// Bundled skills served over MCP (`skill://` resources, the skills extension, `guide`): only the
+/// core playbook. The group playbooks are reached through `guide {"topic":"<group>"}`; the rest
+/// stay with the side panel.
+pub const MCP_SKILLS: &[&str] = &["vexdom"];
 
 /// One skill as an MCP client sees it: `files[0]` is `SKILL.md` (front matter included).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1039,14 +989,14 @@ mod tests {
         }
         for (skill, ..) in BUNDLED_FILES {
             assert!(
-                MCP_SKILLS.contains(skill),
-                "{skill} has files but is not served"
+                BUNDLED.iter().any(|(name, _)| name == skill),
+                "{skill} has files but is not bundled"
             );
         }
     }
 
     #[test]
-    fn every_group_playbook_is_served() {
+    fn every_group_playbook_is_bundled() {
         use crate::tools::{bridge, chromium, firefox};
         for manifest in [chromium(), firefox(), bridge()] {
             for group in manifest.group_names() {
@@ -1055,8 +1005,8 @@ mod tests {
                     .expect("every listed group has an index and skills");
                 for name in listed.skills {
                     assert!(
-                        MCP_SKILLS.contains(&name.as_str()),
-                        "group {group} names {name}, which MCP does not serve"
+                        BUNDLED.iter().any(|(n, _)| *n == name),
+                        "group {group} names {name}, which is not bundled"
                     );
                 }
             }
@@ -1066,7 +1016,7 @@ mod tests {
     #[test]
     fn the_new_playbooks_are_never_routed_by_trigger() {
         let skills = bundled_skills();
-        for name in ["vexdom", "network", "dogfood", "slack", "page-state"] {
+        for name in ["vexdom", "network", "page-state"] {
             let skill = skills
                 .iter()
                 .find(|skill| skill.name == name)
@@ -1076,8 +1026,6 @@ mod tests {
                 "{name} would hijack side-panel routing"
             );
         }
-        let routed = route_skill(&skills, "check my slack unreads", None, false).unwrap();
-        assert_ne!(routed.base.name, "slack");
     }
 
     #[test]

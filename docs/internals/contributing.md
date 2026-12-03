@@ -191,9 +191,9 @@ and implemented in the daemon.
 
 - **Bundled**: write `crates/vexdom-core/assets/skills/<name>/SKILL.md` (front matter: `name`,
   `description`, `category`, `triggers`, `domains`, `default`), add it to `BUNDLED` in
-  [`skills.rs`](../../crates/vexdom-core/src/skills.rs) (extra files go in `BUNDLED_FILES`), and add
-  it to `MCP_SKILLS` if MCP clients should see it as a prompt, a `skill://<name>/SKILL.md` resource
-  and a `guide` topic. A group playbook is also named in its `TOOL_GROUPS` entry.
+  [`skills.rs`](../../crates/vexdom-core/src/skills.rs) (extra files go in `BUNDLED_FILES`). MCP
+  clients see a group playbook through its group's `guide` topic: name it in the group's
+  `TOOL_GROUPS` entry. `MCP_SKILLS` holds only the core `vexdom` skill; keep it that way.
 - **Your own**: drop `<name>.md` or `<name>/SKILL.md` into `~/.vexdom/skills/`; it shadows a bundled
   skill of the same name and applies to the next run. See [Skill routing](agent-runs.md#skill-routing).
 

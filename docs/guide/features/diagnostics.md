@@ -125,8 +125,7 @@ Only the top-level frame's console is collected.
 ## The playbook
 
 The `page-diagnostics` playbook (`crates/vexdom-core/assets/skills/page-diagnostics/SKILL.md`) is
-a side-panel base skill and is served over MCP as the prompt `page-diagnostics`, the resource
-`skill://page-diagnostics/SKILL.md`, and through `guide {"topic":"diagnostics"}`.
+a side-panel base skill and reaches MCP clients through `guide {"topic":"diagnostics"}`.
 
 ---
 

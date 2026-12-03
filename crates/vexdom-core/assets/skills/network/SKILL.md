@@ -39,7 +39,7 @@ then `act {"do":"harStop","path":"/abs/path/site.har"}` writes a HAR 1.2 file (w
 
 A HAR holds live session data: cookies, tokens, request bodies. Treat it as a secret, keep it out of
 version control, and delete it when done. For a task you will repeat, the `flows` playbook
-records and replays it for you; to write a standalone client, see `derive-client`.
+records and replays it for you.
 
 ## Read requests
 

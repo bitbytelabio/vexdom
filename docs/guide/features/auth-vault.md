@@ -161,8 +161,8 @@ have echoed the secret. The lookup may take 15 s.
 ## The playbook
 
 The `auth` playbook (`crates/vexdom-core/assets/skills/auth/SKILL.md`) tells an agent to list saved
-logins, log in by name, confirm it got in, and never ask you to paste a password. MCP clients get it
-as the prompt `auth`, the resource `skill://auth/SKILL.md`, and through `guide {"topic":"auth"}`.
+logins, log in by name, confirm it got in, and never ask you to paste a password. MCP clients read it
+through `guide {"topic":"auth"}`.
 
 ---
 

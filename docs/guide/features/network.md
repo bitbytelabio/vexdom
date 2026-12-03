@@ -70,8 +70,7 @@ instead of writing a file.
 | `INVALID_INPUT` | `path` is relative, or inside the Bridge's own folder (`~/.vexdom`) |
 
 The HAR holds what the page sent and received, cookies and tokens included, because it is written to
-your disk rather than handed to an agent. The `derive-client` playbook builds on it: record a HAR
-while using a site, then write a client for its internal API.
+your disk rather than handed to an agent.
 
 ---
 
@@ -118,8 +117,8 @@ while any lease is held: until `unrouteNetwork` removes the last route, or `harS
 ## The playbook
 
 The `network` playbook (`crates/vexdom-core/assets/skills/network/SKILL.md`) teaches an agent when to
-route, record or read. MCP clients get it as the prompt `network`, the resource
-`skill://network/SKILL.md`, and through `guide {"topic":"network"}`.
+route, record or read. MCP clients read it through
+`guide {"topic":"network"}`.
 
 ---
 

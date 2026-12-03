@@ -864,6 +864,25 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_with_multibyte_letters_streams_whole_and_ends_the_run() {
+        let _home = scratch("drive-multibyte");
+        local(async {
+            let text =
+                "Không hẳn. Model đang chạy ở đây là Haiku 5.5, một model nhỏ, nhanh và rẻ hơn. "
+                    .repeat(6);
+            let chars: Vec<char> = text.chars().collect();
+            let mut lines: Vec<Value> = chars
+                .chunks(8)
+                .map(|piece| json!(["text", piece.iter().collect::<String>()]))
+                .collect();
+            lines.push(json!(["done", "end_turn"]));
+            let ran = run(&stand_in(&printing(&lines))).await;
+            assert_eq!(ran.said(), text);
+            assert!(ran.outcome.is_ok(), "{:?}", ran.outcome.err());
+        });
+    }
+
+    #[test]
     fn the_plans_files_are_in_place_before_the_agent_starts_readable_only_by_the_user() {
         use std::os::unix::fs::PermissionsExt;
 

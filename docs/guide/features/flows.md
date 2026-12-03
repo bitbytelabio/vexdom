@@ -286,8 +286,7 @@ Each stop's message names the step and tier, for example
 
 The `flows` playbook (`crates/vexdom-core/assets/skills/flows/SKILL.md`) teaches an agent to check
 `flowList` before driving a page, how to record and save, and what each stop code means. MCP clients
-get it as the prompt `flows`, the resource `skill://flows/SKILL.md`, and through
-`guide {"topic":"flows"}`.
+read it through `guide {"topic":"flows"}`.
 
 ---
 

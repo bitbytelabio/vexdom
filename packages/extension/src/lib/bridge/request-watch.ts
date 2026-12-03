@@ -3,8 +3,11 @@ import { settle } from './cdp';
 
 /** How long after an action its tab's requests are watched; past it nothing waits for them. */
 const WATCH_MS = 4_000;
-/** The after-action snapshot waits at most this long for requests the action started. */
-export const REQUESTS_CAP_MS = 1_500;
+/**
+ * The after-action snapshot waits at most this long for requests the action started, as long as
+ * the Bridge's own settle cap: a page that long-polls must not slow every delta.
+ */
+export const REQUESTS_CAP_MS = 500;
 const POLL_MS = 25;
 
 type RequestDetails = { requestId: string };

@@ -358,9 +358,9 @@ instruction.
 - **Overlays**: `category: site-exploration` skills whose `domains` match the tab's host, longest
   match first; plus `page-scripting` when Live tool is on.
 
-The same bundled skills (the `MCP_SKILLS` list) are served to MCP clients as prompts,
-`skill://<name>/SKILL.md` resources and `guide {"topic":"<skill>"}`; `a-eye` and `site-mapper` stay
-side-panel only.
+MCP clients get only the core `vexdom` skill (the `MCP_SKILLS` list) as `skill://vexdom/…`
+resources and `guide {"topic":"vexdom"}`; the group playbooks reach them through
+`guide {"topic":"<group>"}`, and every other skill stays side-panel only.
 
 ---
 

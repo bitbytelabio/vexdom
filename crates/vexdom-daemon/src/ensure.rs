@@ -12,6 +12,8 @@ use vexdom_core::{log, paths};
 
 const SPAWN_TIMEOUT: Duration = Duration::from_millis(8_000);
 const POLL_INTERVAL: Duration = Duration::from_millis(150);
+/// How often a just-spawned Bridge is probed: it is usually up within tens of milliseconds.
+const SPAWN_POLL: Duration = Duration::from_millis(25);
 const STALE_START_MS: i64 = 16_000;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -253,10 +255,10 @@ async fn spawn_daemon() -> Result<Lockfile, String> {
 async fn wait_for_daemon(timeout: Duration) -> Option<Lockfile> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        tokio::time::sleep(POLL_INTERVAL).await;
         if let Some(started) = probe_existing().await {
             return Some(started);
         }
+        tokio::time::sleep(SPAWN_POLL).await;
     }
     None
 }

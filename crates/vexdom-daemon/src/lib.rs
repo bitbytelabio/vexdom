@@ -71,6 +71,12 @@ pub struct Options {
 
 /// `vexdom daemon`: runs until stopped, idle, or signalled.
 pub fn run(opts: Options) -> ExitCode {
+    // stderr is `/dev/null` for a spawned daemon, so a panic also goes to the Vexdom log.
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        vexdom_core::log::log(&format!("panic: {info}"));
+        default(info);
+    }));
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

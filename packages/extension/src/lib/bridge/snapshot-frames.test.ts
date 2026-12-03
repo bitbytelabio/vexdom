@@ -1,12 +1,31 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing';
 
-const calls = vi.hoisted(() => ({ invoked: [] as [number, unknown][], drawn: [] as [number, unknown][], cleared: [] as number[], shots: 0 }));
+const calls = vi.hoisted(() => ({
+  invoked: [] as [number, unknown][],
+  drawn: [] as [number, unknown][],
+  cleared: [] as number[],
+  shots: 0,
+}));
 
 /** Frame 0 embeds frame 3 (slot at node 1), which embeds frame 7. */
 const trees: Record<number, unknown> = {
-  0: { v: 1, docKey: 'top', url: 'https://shop.test/', title: 'Shop', nodes: [], frames: [{ node: 1, frameId: 3, sameOrigin: false }] },
-  3: { v: 1, docKey: 'pay', url: 'https://pay.test/', title: 'Pay', nodes: [], frames: [{ node: 2, frameId: 7, sameOrigin: false }] },
+  0: {
+    v: 1,
+    docKey: 'top',
+    url: 'https://shop.test/',
+    title: 'Shop',
+    nodes: [],
+    frames: [{ node: 1, frameId: 3, sameOrigin: false }],
+  },
+  3: {
+    v: 1,
+    docKey: 'pay',
+    url: 'https://pay.test/',
+    title: 'Pay',
+    nodes: [],
+    frames: [{ node: 2, frameId: 7, sameOrigin: false }],
+  },
   7: { v: 1, docKey: 'deep', url: 'https://deep.test/', title: 'Deep', nodes: [], frames: [] },
 };
 
@@ -17,7 +36,9 @@ vi.mock('@/lib/actions/client', () => ({
   injectContentScript: vi.fn(async () => true),
   invokeInFrame: vi.fn(async (_tab: number, frameId: number, _action: string, input: unknown) => {
     calls.invoked.push([frameId, input]);
-    return frameId in trees ? { ok: true, data: structuredClone(trees[frameId]) } : { ok: false, error: { code: 'TAB_UNREACHABLE', message: 'gone' } };
+    return frameId in trees
+      ? { ok: true, data: structuredClone(trees[frameId]) }
+      : { ok: false, error: { code: 'TAB_UNREACHABLE', message: 'gone' } };
   }),
 }));
 vi.mock('./secret-vault', () => ({ sealForPage: async (value: unknown) => ({ value, found: [] }) }));
@@ -31,13 +52,14 @@ vi.mock('./screenshot', () => ({
 vi.mock('./frame-focus', () => ({
   TOP_FRAME: 0,
   CLAIM_GAP_MS: 0,
-  describeFrame: async () => ({ url: '', title: '', top: false, viewport: { w: 0, h: 0 } }),
+  describeFrame: vi.fn(async () => ({ url: '', title: '', top: false, viewport: { w: 0, h: 0 } })),
   claimOf: async (_tab: number, frameId: number) => claims.get(frameId) ?? null,
   drawLabels: vi.fn(async (_tab: number, frameId: number, labels: unknown) => calls.drawn.push([frameId, labels])),
   clearLabels: vi.fn(async (_tab: number, frameId: number) => calls.cleared.push(frameId)),
 }));
 
 const { claimFrame, refFrameOf, screenshotWithLabels, snapshotTab } = await import('./snapshot-frames');
+const { describeFrame } = await import('./frame-focus');
 
 beforeEach(() => {
   claims.clear();
@@ -49,7 +71,14 @@ describe('a snapshot across frames', () => {
   test('hangs each frame’s own tree in its slot, two levels down, and says which tab it is', async () => {
     const result = await snapshotTab(42, { selector: '#main', interactive: true });
     expect(result.ok).toBe(true);
-    const tree = (result as { data: { tabId: number; frames: { snapshot?: { docKey: string; frames: { snapshot?: { docKey: string } }[] } }[] } }).data;
+    const tree = (
+      result as {
+        data: {
+          tabId: number;
+          frames: { snapshot?: { docKey: string; frames: { snapshot?: { docKey: string } }[] } }[];
+        };
+      }
+    ).data;
     expect(tree.tabId).toBe(42);
     expect(tree.frames[0].snapshot?.docKey).toBe('pay');
     expect(tree.frames[0].snapshot?.frames[0].snapshot?.docKey).toBe('deep');
@@ -85,6 +114,32 @@ describe('a snapshot across frames', () => {
     vi.spyOn(fakeBrowser.scripting, 'executeScript').mockResolvedValue(all as never);
     await expect(claimFrame(42, 'nonce-switch')).resolves.toBe(7);
     await expect(claimFrame(42, 'nonce-twice')).resolves.toBeUndefined();
+  });
+
+  test('a page without frames is walked once and probes no frame', async () => {
+    const saved = trees[0];
+    trees[0] = { ...(trees[0] as object), frames: [] };
+    const probe = vi.spyOn(fakeBrowser.scripting, 'executeScript');
+    probe.mockClear();
+    const input = { interactive: true };
+    await snapshotTab(42, input);
+    expect(probe).not.toHaveBeenCalled();
+    expect(calls.invoked).toEqual([[0, input]]);
+    trees[0] = saved;
+  });
+
+  test('on Chrome, a frame that had to be given a content script is found by walking the top document again', async () => {
+    const saved = trees[0];
+    trees[0] = { ...(trees[0] as object), frames: [{ node: 1, probe: 'nonce-pay', sameOrigin: false }] };
+    claims.set(3, 'nonce-pay');
+    const all = [0, 3].map((frameId) => ({ frameId, documentId: '', result: true }));
+    vi.spyOn(fakeBrowser.scripting, 'executeScript').mockResolvedValue(all as never);
+    vi.mocked(describeFrame).mockResolvedValueOnce(null as never);
+    const result = await snapshotTab(42, { interactive: true });
+    const tree = (result as { data: { frames: { snapshot?: { docKey: string } }[] } }).data;
+    expect(calls.invoked.map(([frameId]) => frameId)).toEqual([0, 0, 3, 7]);
+    expect(tree.frames[0].snapshot?.docKey).toBe('pay');
+    trees[0] = saved;
   });
 
   test('leaves frames out when asked to', async () => {
