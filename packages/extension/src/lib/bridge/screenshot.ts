@@ -295,7 +295,8 @@ export async function captureViewport(
       return await framed(dataUrl);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (attempt < 2 && /MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/i.test(message)) {
+      // The rate limit, or a compositor that had no frame to read back yet: both pass.
+      if (attempt < 2 && /MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|image readback failed/i.test(message)) {
         await delay(CAPTURE_INTERVAL_MS);
         continue;
       }
