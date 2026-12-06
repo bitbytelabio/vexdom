@@ -15,6 +15,8 @@ use crate::downloads::uploaded_skills_dir;
 use crate::{log, paths};
 
 pub const SKILL_FILE: &str = "SKILL.md";
+/// Opens the comment line that marks a skill stub `vexdom skills install` wrote.
+pub const CLI_STUB_MARKER: &str = "<!-- vexdom skills install";
 pub const SCRIPTING_SKILL: &str = "page-scripting";
 pub const MAX_BODY_BYTES: usize = 32 * 1024;
 const MAX_DOMAINS: usize = 20;

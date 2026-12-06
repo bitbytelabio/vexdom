@@ -66,6 +66,24 @@ pub fn plan_uninstall(keep_skills: bool) -> UninstallPlan {
             "the extension, skills, site maps, screenshots, captured downloads",
         )
     });
+    // Only the stub goes; anything the user put beside it stays, and so does the folder then.
+    for stub in super::skill::installed_stubs() {
+        let beside: Vec<String> = std::fs::read_dir(&stub)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name != vexdom_core::skills::SKILL_FILE)
+            .collect();
+        removals.push(Removal {
+            keep: beside,
+            ..removal(
+                "agent skill",
+                stub,
+                "the vexdom skill stub skills install wrote",
+            )
+        });
+    }
 
     let outside = [
         (

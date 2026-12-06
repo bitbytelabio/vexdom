@@ -1,5 +1,6 @@
 //! `vexdom` commands (`src/daemon/cli.ts`, plus the agent-browser-style page commands of ADR-025).
 
+mod act;
 mod browsers;
 mod completions;
 mod confirm;
@@ -11,6 +12,7 @@ mod install;
 mod page;
 mod plugins;
 mod setup;
+mod skill;
 pub(crate) mod state;
 mod uninstall;
 mod update;
@@ -109,6 +111,7 @@ fn usage() -> String {
   vexdom initscript add <file|-> | initscript remove <id> | initscript list
   vexdom batch [--bail] [--json] [--omit-command] [\"<command>\" …]   steps as arguments, a JSON array of string
                               arrays on stdin, or one per stdin line: {{\"action\",\"input\"}} or \"click @e3\"
+  vexdom act <action> [json|@file|-]   run any action by name with its JSON input; vexdom tools <action> shows the input
       page commands take --tab <id>, --max-output <n> and --json ({{\"ok\",\"data\"|\"error\"}}); ./vexdom.json sets defaults
 
   vexdom agent            show which agent runs the side panel, and which are installed
@@ -118,6 +121,8 @@ fn usage() -> String {
   vexdom agent models <name>          list the models that agent offers; --refresh asks its CLI again
 
   vexdom skills           list the skills the agent can route to, and where they came from
+  vexdom skills get [name…] [--full]   the CLI guide for agents: core (start here) and its references
+  vexdom skills install [--agent claude|codex|omp]… [--dir DIR] [--force]   write the vexdom skill stub where agents look for skills
   vexdom flow record start|stop|status   record a task in this tab; vexdom flow steps lists what was captured
   vexdom flow save <name> [--param k=v]… [--from n --to n] [--output id]   keep its requests as a saved flow
   vexdom flow run <name> [--param k=v]… [--allow-write all|ids] [--where f=v]… [--fields a,b] [--limit n]
@@ -135,7 +140,7 @@ fn usage() -> String {
   vexdom tasks delete <id>         delete a task
   vexdom downloads        list the files captured from pages, and where they were saved
   vexdom downloads clear  delete all of them
-  vexdom tools            print the bundled tool manifest (no browser needed)
+  vexdom tools [action]   print the bundled tool manifest, or one action's description and input (no browser needed)
   vexdom logs             print the Bridge's log
   vexdom start            bring the Bridge up in the background, if it is not already
   vexdom stop             stop the Bridge
@@ -245,6 +250,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--capabilities",
     "--payload",
     "--llms",
+    "--agent",
+    "--dir",
 ];
 
 impl Args {
@@ -360,12 +367,19 @@ pub fn run(argv: Vec<std::ffi::OsString>) -> ExitCode {
             block_on(rename(positional.first().copied(), name))
         }
         Some("agent") => block_on(agent(&args)),
-        Some("tools") => print_tools(),
+        Some("tools") => match args.positional().first() {
+            Some(name) => act::describe(name),
+            None => print_tools(),
+        },
         Some("status") => block_on(status()),
         Some("start") => block_on(start()),
         Some("stop") => block_on(stop()),
         Some("restart") => block_on(restart()),
-        Some("skills") => print_skills(args.json()),
+        Some("skills") => match args.all.get(1).map(String::as_str) {
+            Some("get") => skill::get(&args),
+            Some("install") => skill::install(&args),
+            _ => print_skills(args.json()),
+        },
         Some("approvals") => manage_approvals(&args),
         Some("downloads") => manage_downloads(&args),
         Some("tasks") => manage_tasks(&args),

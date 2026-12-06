@@ -85,7 +85,7 @@ fn coerce_scalars(schema: &Value, input: &mut Map<String, Value>) {
 pub const APPROVER_KEY: &str = "_approver";
 
 /// The input key that asks the Bridge for no after-action delta (`vexdom_daemon::page`).
-const NO_DELTA_KEY: &str = "_noDelta";
+pub(crate) const NO_DELTA_KEY: &str = "_noDelta";
 
 pub fn instructions() -> String {
     format!(
@@ -351,7 +351,7 @@ impl Offer {
 }
 
 /// `<short name>: <description>`, whether it only reads, and its input.
-fn describe_action(tool: &Value) -> String {
+pub(crate) fn describe_action(tool: &Value) -> String {
     let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
     format!(
         "{}: {}\nread-only: {}\ninput: {}",
@@ -1243,9 +1243,9 @@ const ECHO_ACTIONS: [&str; 7] = [
 ];
 
 /// Drops the echo of the element an action acted on that an agent holding its ref has no use for:
-/// `selector`, `bounds` and `tag`, on the result and on its `element`. The CLI and side panel keep
-/// the full result.
-fn slim_echo(action: &str, data: &mut Value) {
+/// `selector`, `bounds` and `tag`, on the result and on its `element`. A terminal CLI keeps the full
+/// result; agent-mode CLI output slims it too.
+pub(crate) fn slim_echo(action: &str, data: &mut Value) {
     if !ECHO_ACTIONS.contains(&action) {
         return;
     }
@@ -1308,7 +1308,7 @@ pub fn compact(data: &Value) -> String {
 
 /// `compact`, sealed. A delta was sealed by the Bridge when it rendered it, so only the result is
 /// scanned.
-fn sealed_compact(data: &Value) -> String {
+pub(crate) fn sealed_compact(data: &Value) -> String {
     match (
         data.get("result"),
         data.get("snapshot").and_then(Value::as_str),

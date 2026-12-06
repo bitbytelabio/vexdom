@@ -6,9 +6,10 @@ use std::process::ExitCode;
 
 use serde_json::{Map, Value, json};
 use vexdom_client::block_on;
+use vexdom_core::guardrails::secrets::seal_secrets;
 use vexdom_core::result::ActionResult;
 
-use super::page::{json_output, print_json};
+use super::page::{agent_mode, json_output, print_json};
 use super::{Args, connect, fail};
 
 pub(super) const FLOW_USAGE: &str = "Usage: vexdom flow record start|stop|status | flow steps | flow save <name> [--from n] [--to n] [--param k=v]... [--output id] [--description t] [--timeout ms] | flow run <name> [--param k=v]... [--origin h] [--allow-write all|id,id] [--where f=v]... [--fields a,b] [--limit n] [--timeout ms] | flow list [--origin h]";
@@ -216,11 +217,16 @@ pub(super) fn run(verb: &str, args: &Args) -> ExitCode {
 fn print_text(action: &str, result: &ActionResult) -> ExitCode {
     match result {
         Ok(data) => {
-            match flow_text(action, data) {
-                Some(text) => println!("{text}"),
-                None => println!("{data}"),
+            let text = flow_text(action, data).unwrap_or_else(|| data.to_string());
+            if agent_mode() {
+                println!("{}", seal_secrets(&text));
+            } else {
+                println!("{text}");
             }
             ExitCode::SUCCESS
+        }
+        Err(error) if agent_mode() => {
+            fail(&seal_secrets(&format!("{}: {}", error.code, error.message)))
         }
         Err(error) => fail(&format!("{}: {}", error.code, error.message)),
     }

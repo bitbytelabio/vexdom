@@ -11,7 +11,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use vexdom_core::config::AgentConfig;
 use vexdom_core::log;
-use vexdom_core::skills::{SKILL_FILE, split_front_matter};
+use vexdom_core::skills::{CLI_STUB_MARKER, SKILL_FILE, split_front_matter};
 
 use super::abort::{RunError, run_error};
 use super::runners::runner_of;
@@ -210,7 +210,12 @@ fn scan(dir: &Path, agent: &str, out: &mut Vec<KnownSkill>) {
         let Ok(raw) = std::fs::read(&path) else {
             continue;
         };
-        let (fields, body) = split_front_matter(&String::from_utf8_lossy(&raw));
+        let text = String::from_utf8_lossy(&raw);
+        // The CLI stub tells the agent to run `vexdom`; the panel's agent has no shell.
+        if text.contains(CLI_STUB_MARKER) {
+            continue;
+        }
+        let (fields, body) = split_front_matter(&text);
         if js_trim(&body).is_empty() {
             continue;
         }
@@ -391,6 +396,24 @@ mod tests {
         grow(
             &skill_file(&skills.dir().join("huge.md"), "x", &[]),
             49 * 1024,
+        );
+        skill_file(&skills.dir().join("kept.md"), "Do the thing.", &[]);
+        let names: Vec<String> = skills
+            .listed()
+            .into_iter()
+            .map(|skill| skill.name)
+            .collect();
+        assert_eq!(names, ["kept"]);
+    }
+
+    #[test]
+    fn the_vexdom_cli_stub_is_left_out_of_the_panel() {
+        let home = scratch("agent-skills-cli-stub");
+        let mut skills = Skills::new(home.path());
+        skill_file(
+            &skills.dir().join("vexdom").join("SKILL.md"),
+            &format!("{CLI_STUB_MARKER} -->\nRun vexdom skills get core."),
+            &[("name", "vexdom")],
         );
         skill_file(&skills.dir().join("kept.md"), "Do the thing.", &[]);
         let names: Vec<String> = skills

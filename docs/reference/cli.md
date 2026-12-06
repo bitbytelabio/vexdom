@@ -125,8 +125,15 @@ line of JSON, then the snapshot delta the action caused, if any.
 | Flag | Does |
 | --- | --- |
 | `--tab <id>` | Act on that tab instead of the active one |
-| `--max-output <n>` | Cut printed text to `n` characters. No limit by default |
+| `--max-output <n>` | Cut printed text to `n` characters (`0`: none). No limit by default in a terminal; 20,000 when piped |
 | `--json` | Print `{"ok":true,"data":…}` or `{"ok":false,"error":{"code","message"}}` on stdout, and exit `1` on an error |
+
+When stdout is not a terminal (an agent, a pipe), page commands print for an agent: passwords,
+keys, tokens and cookies become sealed placeholders (`⟦password:4f2a@example.com⟧`), the `selector`,
+`bounds` and `tag` echoed back by element actions are dropped, a `batch` asks only its last step for
+a snapshot delta, and text is cut at 20,000 characters. A cut answer ends with a note naming a file
+under `$TMPDIR/vexdom/` that holds all of it, to grep. Output redirected to a file
+(`vexdom read > page.md`) is sealed but not cut. `VEXDOM_RAW=1` prints as in a terminal.
 
 `./vexdom.json` in the working directory (never a parent), over `"cli"` in
 `~/.vexdom/config.json`, sets defaults for `json`, `maxOutput`, `annotate`, `screenshotFormat`,
@@ -273,6 +280,16 @@ skipped. Without `--json` it prints `N. <action> ok: <result>` or `N. <action> f
 message` per step; with `--json`, one array of `{command|index, success, result|error}`.
 `--bail` stops at the first failure. The exit code is `1` when any step failed.
 
+### `act`
+
+```sh
+vexdom act <action> [json|@file|-]
+```
+
+Runs any action by its name (`clickElement`, `page.clickElement`) with a JSON object as input:
+inline, from a file (`@input.json`) or from stdin (`-`). `vexdom tools <action>` prints the input it
+takes. `diff`, `state` and `authSave` run as their own commands. `act` also works as a `batch` step.
+
 ---
 
 ## Flows, logins and plugins
@@ -307,6 +324,8 @@ message` per step; with `--json`, one array of `{command|index, success, result|
 | `vexdom agent model claude [model]` | Pin the model; omit it for the CLI's default |
 | `vexdom agent models claude` | The models it offers. `--refresh` asks its CLI again; `--json` |
 | `vexdom skills` | The skills the agent can route to, and where they came from. `--json` |
+| `vexdom skills get [name…]` | The CLI guide for coding agents that drive the browser from a shell: `core` first, then a reference per topic. No name lists them; `--full` prints all of it |
+| `vexdom skills install` | Write a small `vexdom` skill that points at `skills get core` into `~/.claude/skills`, `~/.codex/skills` and `~/.omp/agent/skills`, for each that exists. `--agent claude\|codex\|omp` (repeatable) or `--dir <path>` picks; a `SKILL.md` Vexdom did not write is skipped unless `--force`. `uninstall` removes them |
 | `vexdom approvals` | The "always on this site" approvals you granted. `--json` |
 | `vexdom approvals clear [host]` | Forget them, all or one site's |
 | `vexdom tasks` | Scheduled tasks, when each runs next, how it last went. `--json` |
@@ -314,7 +333,7 @@ message` per step; with `--json`, one array of `{command|index, success, result|
 | `vexdom tasks delete <id>` | |
 | `vexdom downloads` | Files captured from pages, and where they were saved. `--json` |
 | `vexdom downloads clear` | Delete all of them |
-| `vexdom tools` | The bundled page-action manifest as JSON: each action's short `name`, full `action`, description and input schema. No browser needed |
+| `vexdom tools` | The bundled page-action manifest as JSON: each action's short `name`, full `action`, description and input schema. `vexdom tools <action>` prints one action's description, whether it only reads, and its input. No browser needed |
 
 See [Agents](../guide/agents.md), [Skills](../guide/features/skills.md),
 [Scheduling](../guide/features/scheduling.md), [Files](../guide/features/files.md).

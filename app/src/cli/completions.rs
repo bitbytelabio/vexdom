@@ -21,6 +21,8 @@ enum Source {
     Models,
     McpTools,
     ApprovalHosts,
+    Actions,
+    SkillTopics,
 }
 
 /// What a flag value or a positional is.
@@ -107,7 +109,7 @@ const PAGE_FLAGS: &[Flag] = &[
 ];
 
 /// Flags that may be given more than once.
-const REPEATABLE: &[&str] = &["--param", "--where", "--capability"];
+const REPEATABLE: &[&str] = &["--param", "--where", "--capability", "--agent"];
 
 /// The commands `find` can hand its locator to.
 const FIND_COMMANDS: &[&str] = &[
@@ -299,6 +301,26 @@ const TOP: &[Node] = &[
     },
     Node {
         flags: &[JSON],
+        subs: &[
+            Node {
+                args: &[Names(Source::SkillTopics)],
+                more: Some(Names(Source::SkillTopics)),
+                flags: &[flag("--full", "core and every reference")],
+                ..node("get", "the CLI guide for agents")
+            },
+            Node {
+                flags: &[
+                    opt(
+                        "--agent",
+                        "an agent to install for",
+                        Choices(&["claude", "codex", "omp"]),
+                    ),
+                    opt("--dir", "a skills folder of your own", Dir),
+                    flag("--force", "replace a SKILL.md vexdom did not write"),
+                ],
+                ..node("install", "write the vexdom skill stub for agents")
+            },
+        ],
         ..node("skills", "list the skills the agent can route to")
     },
     Node {
@@ -446,7 +468,13 @@ const TOP: &[Node] = &[
         subs: &[node("clear", "delete all of them")],
         ..node("downloads", "the files captured from pages")
     },
-    node("tools", "print the bundled tool manifest"),
+    Node {
+        args: &[Names(Source::Actions)],
+        ..node(
+            "tools",
+            "print the bundled tool manifest, or one action's input",
+        )
+    },
     node("logs", "print the Bridge's log"),
     node("start", "bring the Bridge up in the background"),
     node("stop", "stop the Bridge"),
@@ -1205,7 +1233,17 @@ const TOP: &[Node] = &[
         ],
         ..page("batch", "run several commands in one go")
     },
+    Node {
+        args: &[Names(Source::Actions), Free],
+        ..page("act", "run any action by name")
+    },
 ];
+
+/// The top-level command names; the guide's corpus test checks its commands against them.
+#[cfg(test)]
+pub(super) fn command_names() -> Vec<&'static str> {
+    TOP.iter().map(|node| node.name).collect()
+}
 
 #[derive(Debug, PartialEq)]
 enum Completion {
@@ -1364,6 +1402,16 @@ fn names(source: Source) -> Vec<(String, String)> {
                     tool["title"].as_str().unwrap_or_default().to_owned(),
                 ))
             })
+            .collect(),
+        Source::Actions => super::act::offered()
+            .filter_map(|tool| tool["name"].as_str())
+            .map(vexdom_core::tools::short_name)
+            .filter(|name| !["diff", "state", "authSave"].contains(name))
+            .map(|name| (name.to_owned(), String::new()))
+            .collect(),
+        Source::SkillTopics => super::skill::topics()
+            .into_iter()
+            .map(|(name, about)| (name.to_owned(), about.to_owned()))
             .collect(),
         Source::ApprovalHosts => {
             let mut hosts: Vec<String> = Vec::new();
@@ -1595,11 +1643,7 @@ mod tests {
                 .map(|flag| flag.name),
         );
         for name in &spec {
-            // `setup` parses its own argv.
-            assert!(
-                VALUE_FLAGS.contains(name) || *name == "--dir",
-                "{name} is in VALUE_FLAGS"
-            );
+            assert!(VALUE_FLAGS.contains(name), "{name} is in VALUE_FLAGS");
         }
         for name in VALUE_FLAGS {
             // `--ref` is listed but read by no command.

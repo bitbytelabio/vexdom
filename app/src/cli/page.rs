@@ -3,7 +3,7 @@
 //! frames, `eval`, storage, cookies, the clipboard, WebMCP, `read`, `screenshot` and `batch`.
 //! Output: the result as one line of JSON, then the snapshot delta the action caused, if any.
 
-use std::io::{Read as _, Write as _};
+use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -13,12 +13,17 @@ use vexdom_core::result::{ActionError, ActionResult};
 use vexdom_snapshot::{parse_ref, truncate};
 
 use super::{Args, connect, curl_cookies, diff, fail, state, verbs};
-use crate::mcp::host::{announcement, compact, exception, snapshot_webmcp, split_webmcp};
+use crate::mcp::host::{
+    NO_DELTA_KEY, Paging, announcement, compact, cut_to, exception, sealed_compact, slim_echo,
+    snapshot_webmcp, split_webmcp,
+};
 use vexdom_client::{Bridge, block_on};
+use vexdom_core::guardrails::secrets::{seal_secrets, seal_secrets_in};
 use vexdom_snapshot::webmcp_text::Surface;
 
 /// Verbs that become one or two page actions.
 pub(super) const VERBS: &[&str] = &[
+    "act",
     "click",
     "dblclick",
     "fill",
@@ -385,6 +390,7 @@ pub(super) fn action_for(verb: &str, args: &Args) -> Result<Step, String> {
             }
         }
         "webmcp" => verbs::webmcp_step(&words, args),
+        "act" => super::act::act_step(&words),
         verb if verbs::VERBS.contains(&verb) => verbs::step(verb, args),
         verb if ELEMENT_VERBS.contains(&verb) => {
             need(&words, 1, &format!("{verb} <ref|selector> …"))?;
@@ -818,10 +824,118 @@ fn with_tab(mut input: Value, args: &Args) -> Value {
     input
 }
 
+/// Output for an agent: stdout is not a terminal and `VEXDOM_RAW` is unset or empty. Secrets are
+/// sealed, element echoes slimmed, text capped at `DEFAULT_MAX_OUTPUT`, and a batch takes one delta.
+pub(crate) fn agent_mode() -> bool {
+    static AGENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AGENT.get_or_init(|| {
+        std::env::var_os("VEXDOM_RAW").is_none_or(|raw| raw.is_empty())
+            && !std::io::stdout().is_terminal()
+    })
+}
+
+/// Whether stdout was redirected to a regular file (`vexdom read > page.md`): the caller asked for
+/// the whole answer on disk, so agent mode does not cap it.
+fn stdout_is_file() -> bool {
+    static TO_FILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TO_FILE.get_or_init(|| {
+        #[cfg(unix)]
+        let handle = {
+            use std::os::fd::AsFd as _;
+            std::io::stdout().as_fd().try_clone_to_owned()
+        };
+        #[cfg(windows)]
+        let handle = {
+            use std::os::windows::io::AsHandle as _;
+            std::io::stdout().as_handle().try_clone_to_owned()
+        };
+        handle
+            .map(std::fs::File::from)
+            .and_then(|file| file.metadata())
+            .is_ok_and(|meta| meta.is_file())
+    })
+}
+
+/// `--max-output`, the preference, or the agent-mode cap (not when stdout is a file); `0` means
+/// no limit.
 fn max_output(args: &Args) -> Option<usize> {
     args.value("--max-output")
         .and_then(|max| max.parse().ok())
         .or_else(|| prefs().max_output)
+        .or_else(|| (agent_mode() && !stdout_is_file()).then_some(crate::mcp::DEFAULT_MAX_OUTPUT))
+        .filter(|max| *max > 0)
+}
+
+/// How long a spilled answer is kept: later spills delete older ones.
+const SPILL_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Writes the whole of a cut answer to `$TMPDIR/vexdom/<label>-<ms>-<pid>-<n>.txt`, readable by
+/// this user only, and deletes spills older than `SPILL_TTL`.
+fn spill(whole: &str, label: &str) -> Option<PathBuf> {
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join("vexdom");
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+        builder.mode(0o700);
+        options.mode(0o600);
+    }
+    builder.create(&dir).ok()?;
+    // In a shared /tmp another user may have made the folder first: then it holds nothing of ours.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = std::fs::symlink_metadata(&dir).ok()?;
+        if !meta.is_dir()
+            || meta.uid() != nix::unistd::geteuid().as_raw()
+            || meta.mode() & 0o077 != 0
+        {
+            return None;
+        }
+    }
+    for entry in std::fs::read_dir(&dir).ok()?.filter_map(Result::ok) {
+        let stale = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > SPILL_TTL);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let label: String = label
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let path = dir.join(format!(
+        "{label}-{}-{}-{}.txt",
+        vexdom_core::log::now_ms(),
+        std::process::id(),
+        COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    options.open(&path).ok()?.write_all(whole.as_bytes()).ok()?;
+    Some(path)
+}
+
+/// In agent mode, a cut answer names a file holding the whole of it, so an agent can grep what the
+/// cap left out. `cut` is `whole` after the cap; equal means nothing was cut.
+fn with_spill(cut: String, whole: &str, label: &str) -> String {
+    if !agent_mode() || cut == whole {
+        return cut;
+    }
+    match spill(whole, label) {
+        Some(path) => format!(
+            "{cut}\n[full output ({} chars): {}; grep it or read it in ranges]",
+            whole.chars().count(),
+            path.display()
+        ),
+        None => cut,
+    }
 }
 
 /// `--json`, or the project's `json` preference.
@@ -1003,41 +1117,74 @@ fn bare(value: &Value) -> String {
 /// `--json`: `{"ok":true,"data":…}` or `{"ok":false,"error":{"code","message"}}` on stdout.
 pub(super) fn print_json(result: &ActionResult) -> ExitCode {
     match result {
+        Ok(data) if agent_mode() => {
+            println!("{}", json!({"ok": true, "data": seal_secrets_in(data)}));
+            ExitCode::SUCCESS
+        }
         Ok(data) => {
             println!("{}", json!({"ok": true, "data": data}));
             ExitCode::SUCCESS
         }
         Err(error) => {
+            let message = if agent_mode() {
+                seal_secrets(&error.message)
+            } else {
+                error.message.clone()
+            };
             println!(
                 "{}",
-                json!({"ok": false, "error": {"code": error.code, "message": error.message}})
+                json!({"ok": false, "error": {"code": error.code, "message": message}})
             );
             ExitCode::FAILURE
         }
     }
 }
 
-fn print_result(result: &ActionResult, print: &Print, max: Option<usize>, json: bool) -> ExitCode {
+fn print_result(
+    result: &ActionResult,
+    print: &Print,
+    max: Option<usize>,
+    json: bool,
+    label: &str,
+) -> ExitCode {
     if json {
         return print_json(result);
     }
+    let agent = agent_mode();
     match result {
         Ok(data) => {
             let (data, webmcp) = split_webmcp(data);
             let data = &data;
+            let whole = |data: &Value| {
+                if agent {
+                    sealed_compact(data)
+                } else {
+                    compact(data)
+                }
+            };
             let shown = match (print, data.get("unserializable").and_then(Value::as_str)) {
                 // `eval NaN`: the token JSON cannot hold, bare.
                 (_, Some(token)) if data.get("value") == Some(&Value::Null) => token.to_owned(),
-                (Print::Result, _) => compact(data),
-                (Print::Field(name), _) => data.get(*name).map_or_else(|| compact(data), bare),
+                (Print::Result, _) => whole(data),
+                (Print::Field(name), _) => data.get(*name).map_or_else(
+                    || whole(data),
+                    |value| {
+                        if agent {
+                            seal_secrets(&bare(value))
+                        } else {
+                            bare(value)
+                        }
+                    },
+                ),
             };
-            println!("{}", truncate(&shown, max));
+            println!("{}", with_spill(truncate(&shown, max), &shown, label));
             if let Some(note) = webmcp.and_then(|context| announcement(&context, Surface::Cli, max))
             {
                 println!("{note}");
             }
             ExitCode::SUCCESS
         }
+        Err(error) if agent => fail(&seal_secrets(&format!("{}: {}", error.code, error.message))),
         Err(error) => fail(&format!("{}: {}", error.code, error.message)),
     }
 }
@@ -1069,12 +1216,23 @@ pub fn run(verb: &str, args: &Args) -> ExitCode {
             "diff" => diff::run_cli(&bridge, args).await,
             _ => match action_for(verb, args) {
                 Ok(step) => {
-                    let (_, result) = perform(&bridge, &step, args).await;
+                    let (action, mut result) = perform(&bridge, &step, args).await;
+                    if agent_mode()
+                        && let Ok(data) = &mut result
+                    {
+                        slim_echo(&action, data);
+                    }
                     let print = match &step {
                         Step::Invoke { print, .. } => print.clone(),
                         _ => Print::Result,
                     };
-                    print_result(&result, &print, max_output(args), json_output(args))
+                    print_result(
+                        &result,
+                        &print,
+                        max_output(args),
+                        json_output(args),
+                        vexdom_core::tools::short_name(&action),
+                    )
                 }
                 Err(usage) => fail(&usage),
             },
@@ -1143,7 +1301,18 @@ async fn snapshot(bridge: &Bridge, args: &Args) -> ExitCode {
             print_json(&Ok(data))
         }
         Ok((text, webmcp)) => {
-            println!("{}", truncate(&text, max_output(args)));
+            let max = max_output(args);
+            let cut = match max {
+                Some(max) if agent_mode() => {
+                    let offset = args
+                        .value("--offset")
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(0);
+                    cut_to(&text, max, Some(Paging::Tree(offset)))
+                }
+                max => truncate(&text, max),
+            };
+            println!("{}", with_spill(cut, &text, "snapshot"));
             print_announcement(webmcp.as_ref(), args);
             ExitCode::SUCCESS
         }
@@ -1171,7 +1340,9 @@ async fn read(bridge: &Bridge, args: &Args) -> ExitCode {
         opts.set_outline(args.flag("--outline"));
         opts.set_filter(args.value("--filter").unwrap_or(""));
         opts.set_urls(args.flag("-u"));
-        opts.set_max_chars(max_output(args).map_or(0, |max| max.min(u32::MAX as usize) as u32));
+        // Agent mode takes the whole text and cuts it here, so what is cut can be spilled to a file.
+        let bridge_max = max_output(args).filter(|_| !agent_mode());
+        opts.set_max_chars(bridge_max.map_or(0, |max| max.min(u32::MAX as usize) as u32));
         opts.set_offset(offset.min(u32::MAX as usize) as u32);
         if let Some(word) = args.value("--target") {
             opts.set_target(target(word).to_string());
@@ -1184,7 +1355,13 @@ async fn read(bridge: &Bridge, args: &Args) -> ExitCode {
             .map(|text| text.to_string())
         {
             Ok(Ok(text)) => {
-                println!("{text}");
+                match max_output(args).filter(|_| agent_mode()) {
+                    Some(max) => {
+                        let cut = cut_to(&text, max, Some(Paging::Markdown(offset)));
+                        println!("{}", with_spill(cut, &text, "read"));
+                    }
+                    None => println!("{text}"),
+                }
                 ExitCode::SUCCESS
             }
             _ => fail("DAEMON_UNREACHABLE: The Vexdom daemon did not respond"),
@@ -1251,14 +1428,14 @@ async fn read_url(bridge: &Bridge, url: &str, args: &Args, offset: usize) -> Exi
     }
     match result {
         Ok(read) => {
-            println!(
-                "{}",
-                vexdom_snapshot::page(
-                    &crate::read_url::sealed_content(&read),
-                    offset,
-                    max_output(args)
-                )
-            );
+            let content = crate::read_url::sealed_content(&read);
+            let cut = vexdom_snapshot::page(&content, offset, max_output(args));
+            let shown = if agent_mode() {
+                with_spill(cut, &vexdom_snapshot::page(&content, offset, None), "read")
+            } else {
+                cut
+            };
+            println!("{shown}");
             ExitCode::SUCCESS
         }
         Err(error) => fail(&format!("{}: {}", error.code, error.message)),
@@ -1492,11 +1669,37 @@ async fn batch(bridge: &Bridge, args: &Args) -> ExitCode {
         Ok(entries) => entries,
         Err(message) => return fail(&message),
     };
+    let agent = agent_mode();
+    let delta_step = |entry: &Entry| match &entry.step {
+        Ok(Step::Invoke { action, .. }) => vexdom_daemon::DELTA_ACTIONS.contains(&action.as_str()),
+        _ => false,
+    };
+    // In agent mode only the last step that can answer with a delta asks for one: it supersedes
+    // the earlier ones.
+    let last_delta = if agent {
+        entries.iter().rposition(delta_step)
+    } else {
+        None
+    };
     let mut failed = false;
     let mut results = Vec::new();
     for (at, entry) in entries.into_iter().enumerate() {
         let number = at + 1;
-        let (action, result) = match &entry.step {
+        let (action, mut result) = match &entry.step {
+            Ok(Step::Invoke {
+                action,
+                input,
+                print,
+            }) if agent && Some(at) != last_delta && delta_step(&entry) => {
+                let mut input = input.clone();
+                input[NO_DELTA_KEY] = json!(true);
+                let step = Step::Invoke {
+                    action: action.clone(),
+                    input,
+                    print: print.clone(),
+                };
+                perform(bridge, &step, args).await
+            }
             Ok(step) => perform(bridge, step, args).await,
             Err(message) => (
                 String::new(),
@@ -1506,6 +1709,9 @@ async fn batch(bridge: &Bridge, args: &Args) -> ExitCode {
                 }),
             ),
         };
+        if agent && let Ok(data) = &mut result {
+            slim_echo(&action, data);
+        }
         failed |= result.is_err();
         if json {
             let mut item = if omit {
@@ -1515,28 +1721,46 @@ async fn batch(bridge: &Bridge, args: &Args) -> ExitCode {
             };
             item["success"] = json!(result.is_ok());
             match &result {
+                Ok(data) if agent => item["result"] = seal_secrets_in(data),
                 Ok(data) => item["result"] = data.clone(),
+                Err(error) if agent => {
+                    item["error"] =
+                        json!(seal_secrets(&format!("{}: {}", error.code, error.message)));
+                }
                 Err(error) => item["error"] = json!(format!("{}: {}", error.code, error.message)),
             }
             results.push(item);
         } else {
-            match &result {
+            let line = match &result {
                 Ok(data) => {
                     let (data, webmcp) = split_webmcp(data);
-                    println!("{number}. {action} ok: {}", truncate(&compact(&data), max));
+                    let whole = if agent {
+                        sealed_compact(&data)
+                    } else {
+                        compact(&data)
+                    };
+                    let label = vexdom_core::tools::short_name(&action);
+                    let shown = with_spill(truncate(&whole, max), &whole, label);
+                    let mut line = format!("{number}. {action} ok: {shown}");
                     if let Some(note) =
                         webmcp.and_then(|context| announcement(&context, Surface::Cli, max))
                     {
-                        println!("{note}");
+                        line = format!("{line}\n{note}");
                     }
+                    line
                 }
                 Err(error) if action.is_empty() => {
-                    println!("{number}. failed: {}: {}", error.code, error.message);
+                    format!("{number}. failed: {}: {}", error.code, error.message)
                 }
-                Err(error) => println!(
+                Err(error) => format!(
                     "{number}. {action} failed: {}: {}",
                     error.code, error.message
                 ),
+            };
+            if agent && result.is_err() {
+                println!("{}", seal_secrets(&line));
+            } else {
+                println!("{line}");
             }
             let _ = std::io::stdout().flush();
         }
