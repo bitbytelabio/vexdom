@@ -154,8 +154,8 @@ pub fn signed_addon_url(version: &str) -> String {
 }
 
 /// Whether the release carries the signed file yet, or `None` when GitHub is unreachable. Mozilla
-/// signs after the release exists, so for a few minutes after a tag the link is right but the file
-/// is not there.
+/// can sign after the release exists (a human review takes hours; firefox-addon.yml attaches the
+/// file then), so for a while after a tag the link is right but the file is not there.
 pub async fn signed_addon_attached(version: &str) -> Option<bool> {
     vexdom_core::install_tls_provider();
     let client = reqwest::Client::builder()

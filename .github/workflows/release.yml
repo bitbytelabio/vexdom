@@ -11,7 +11,9 @@
 # crates/vexdom-update/assets/minisign.pub (ADR-031).
 #
 # Secrets: AMO_JWT_ISSUER and AMO_JWT_SECRET (addons.mozilla.org API keys) sign the add-on;
-# without them the release ships with a warning and no Firefox add-on. MINISIGN_SECRET_KEY (the passwordless minisign secret key file's content) signs SHA256SUMS.
+# without them the release ships with a warning and no Firefox add-on. A version AMO holds for a
+# human review ships without it too, and firefox-addon.yml attaches it later. MINISIGN_SECRET_KEY
+# (the passwordless minisign secret key file's content) signs SHA256SUMS via scripts/sign-sums.sh.
 # HOMEBREW_TAP_TOKEN (fine-grained PAT, Contents read/write on bitbytelabio/homebrew-tap) bumps
 # Casks/vexdom.rb there via scripts/render-cask.sh; without it the release warns and skips.
 
@@ -126,16 +128,22 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          bun --bun node_modules/.bin/web-ext sign --source-dir dist/firefox-mv2 --channel unlisted --artifacts-dir dist/signed \
-            --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
-          xpi=$(ls dist/signed/*.xpi)
-          test "$(echo "$xpi" | wc -l)" -eq 1 || { echo "::error::expected one signed xpi, got: $xpi"; exit 1; }
-          mkdir -p dist/release
-          mv "$xpi" "dist/release/vexdom-$VERSION-firefox.xpi"
-          # The name browsers.rs `signed_addon_url` expects, and the update manifest Firefox polls.
-          cat > dist/release/updates.json <<EOF
-          {"addons":{"vexdom@nguyenthdat.github.io":{"updates":[{"version":"$VERSION","update_link":"https://github.com/bitbytelabio/vexdom/releases/download/v$VERSION/vexdom-$VERSION-firefox.xpi"}]}}}
-          EOF
+          # AMO takes a version once, so a rerun fetches the one it holds rather than uploading again.
+          # It signs most unlisted versions in seconds; one held for a human review does not hold up
+          # the release: it ships without the add-on and firefox-addon.yml attaches it once signed.
+          status=0
+          bun scripts/amo.ts "$VERSION" dist/release --wait 15 || status=$?
+          if [ "$status" = 2 ]; then
+            bun --bun node_modules/.bin/web-ext sign --source-dir dist/firefox-mv2 --channel unlisted --approval-timeout 0 \
+              --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+            status=0
+            bun scripts/amo.ts "$VERSION" dist/release --wait 15 || status=$?
+          fi
+          case $status in
+            0) ;;
+            3) echo "::warning::AMO has not signed the Firefox add-on $VERSION yet; firefox-addon.yml attaches it to the release once it does" ;;
+            *) exit "$status" ;;
+          esac
 
       - uses: actions/upload-artifact@v7
         with:
@@ -280,24 +288,7 @@ jobs:
       - name: Sign SHA256SUMS
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
-        run: |
-          if [ -z "$MINISIGN_SECRET_KEY" ]; then
-            echo "::error::secret MINISIGN_SECRET_KEY is empty; store the minisign secret key (generated with minisign -G -W) as that secret"
-            exit 1
-          fi
-          curl -fsSL -o "$RUNNER_TEMP/minisign.tar.gz" \
-            https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz
-          tar xzf "$RUNNER_TEMP/minisign.tar.gz" -C "$RUNNER_TEMP"
-          minisign="$RUNNER_TEMP/minisign-linux/x86_64/minisign"
-          umask 077
-          key=$(mktemp "$RUNNER_TEMP/minisign-key.XXXXXX")
-          trap 'rm -f "$key"' EXIT
-          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key"
-          # The key has no password (-W), so minisign reads nothing from stdin.
-          "$minisign" -S -s "$key" -m out/SHA256SUMS -x out/SHA256SUMS.minisig </dev/null
-          rm -f "$key"
-          # The secret must match the public key `vexdom update` and Vexdom.app verify with.
-          "$minisign" -V -p crates/vexdom-update/assets/minisign.pub -m out/SHA256SUMS -x out/SHA256SUMS.minisig
+        run: scripts/sign-sums.sh out
 
       - name: Create the release
         env:

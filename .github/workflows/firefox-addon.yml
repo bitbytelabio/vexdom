@@ -1,0 +1,100 @@
+# Attaches the signed Firefox add-on to a release published without it: AMO held the version for a
+# human review past the release job's wait (release.yml), so the release shipped with no
+# `vexdom-<version>-firefox.xpi` and no updates.json. Hourly it looks at the latest release (a
+# dispatch can name another tag); once AMO has signed the version, the add-on and updates.json join
+# the release and SHA256SUMS(.minisig) is rewritten to list them. A Bridge-only release takes the
+# add-on of the release that signed it, as release.yml does.
+
+name: Firefox add-on
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (default the latest release)
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: firefox-addon
+  cancel-in-progress: false
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Does the release lack its add-on
+        id: release
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          tag=${TAG:-$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)}
+          version=${tag#v}
+          assets=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')
+          if grep -qxF "vexdom-$version-firefox.xpi" <<<"$assets"; then
+            echo "$tag has its Firefox add-on"
+            exit 0
+          fi
+          extension=$(gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/$GITHUB_REPOSITORY/contents/packages/extension/package.json?ref=$tag" | jq -r .version)
+          { echo "tag=$tag"; echo "version=$version"; echo "extension=$extension"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.release.outputs.tag != ''
+
+      - uses: oven-sh/setup-bun@v2
+        if: steps.release.outputs.tag != ''
+        with:
+          bun-version: 1.4.5
+
+      - name: Fetch the add-on
+        id: fetch
+        if: steps.release.outputs.tag != ''
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          VERSION: ${{ steps.release.outputs.version }}
+          EXTENSION: ${{ steps.release.outputs.extension }}
+        run: |
+          if [ "$EXTENSION" != "$VERSION" ]; then
+            gh release download "v$EXTENSION" --repo "$GITHUB_REPOSITORY" --dir out \
+              --pattern "vexdom-$EXTENSION-firefox.xpi" --pattern updates.json || {
+              echo "::notice::release v$EXTENSION has no signed Firefox add-on to reuse"
+              exit 0
+            }
+            mv "out/vexdom-$EXTENSION-firefox.xpi" "out/vexdom-$VERSION-firefox.xpi"
+          else
+            status=0
+            bun packages/extension/scripts/amo.ts "$VERSION" out || status=$?
+            case $status in
+              0) ;;
+              2 | 3) echo "::notice::no signed Firefox add-on $VERSION on AMO yet"; exit 0 ;;
+              *) exit "$status" ;;
+            esac
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Attach it and re-sign SHA256SUMS
+        if: steps.fetch.outputs.ready == 'true'
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          xpi="vexdom-$VERSION-firefox.xpi"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP" --pattern SHA256SUMS --clobber
+          export LC_ALL=C
+          # The lines publish wrote (`<hex>  <name>`, byte-sorted by name) plus the two new files.
+          {
+            grep -vF -e "  $xpi" -e '  updates.json' "$RUNNER_TEMP/SHA256SUMS" || true
+            (cd out && sha256sum -- "$xpi" updates.json)
+          } | sort -k2 > out/SHA256SUMS
+          scripts/sign-sums.sh out
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "out/$xpi" out/updates.json
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber out/SHA256SUMS out/SHA256SUMS.minisig
